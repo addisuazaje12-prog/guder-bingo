@@ -21,8 +21,7 @@ from telegram.ext import (
 
 # ============================================================
 # GUDER BINGO TELEGRAM BOT
-# Compatible with the Guder Bingo Flask backend:
-# POST /api/bot/deposit
+# Referral tracking + existing deposit and menu functions
 # ============================================================
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
@@ -45,6 +44,39 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("guder-bingo-bot")
+
+
+# ============================================================
+# BACKEND REQUEST HELPER
+# ============================================================
+
+def backend_post(endpoint, payload):
+    if not BOT_API_SECRET:
+        raise RuntimeError("BOT_API_SECRET is not configured.")
+
+    response = requests.post(
+        f"{BACKEND_URL}{endpoint}",
+        json=payload,
+        headers={
+            "X-Bot-Secret": BOT_API_SECRET,
+            "Content-Type": "application/json",
+        },
+        timeout=REQUEST_TIMEOUT,
+    )
+
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError(
+            f"Backend returned a non-JSON response: HTTP {response.status_code}"
+        )
+
+    if not response.ok or not data.get("success"):
+        raise RuntimeError(
+            data.get("error", data.get("message", "Backend request failed."))
+        )
+
+    return data
 
 
 # ============================================================
@@ -99,11 +131,76 @@ def main_keyboard():
 
 
 # ============================================================
+# REFERRAL PROCESSING
+# ============================================================
+
+async def process_referral(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """
+    Telegram referral link format:
+    https://t.me/guderbingo_bot?start=ref_TELEGRAM_USER_ID
+
+    The backend verifies the inviter, prevents self-referrals,
+    and ensures each new player is attributed only once.
+    """
+
+    user = update.effective_user
+
+    if not user or not context.args:
+        return
+
+    referral_argument = context.args[0].strip()
+
+    if not referral_argument.startswith("ref_"):
+        return
+
+    inviter_telegram_id = referral_argument[4:]
+
+    if not inviter_telegram_id.isdigit():
+        logger.warning("Invalid referral argument received.")
+        return
+
+    if inviter_telegram_id == str(user.id):
+        logger.info("Self-referral attempt ignored for user %s", user.id)
+        return
+
+    payload = {
+        "inviter_telegram_id": inviter_telegram_id,
+        "referred_telegram_id": str(user.id),
+        "first_name": user.first_name or "",
+        "last_name": user.last_name or "",
+        "username": user.username or "",
+    }
+
+    try:
+        result = await asyncio.to_thread(
+            backend_post,
+            "/api/bot/referral",
+            payload,
+        )
+
+        logger.info(
+            "Referral processed for Telegram user %s: %s",
+            user.id,
+            result.get("status", "processed"),
+        )
+
+    except Exception:
+        # Referral failure must not prevent the player opening the bot.
+        logger.exception(
+            "Referral processing failed for Telegram user %s",
+            user.id,
+        )
+
+
+# ============================================================
 # START / MINI APP
 # ============================================================
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["waiting_for_receipt"] = False
+
+    # Process a referral argument before showing the menu.
+    await process_referral(update, context)
 
     welcome = (
         "🎉 እንኳን ወደ ጉደር ቢንጎ በሰላም መጡ!\n\n"
@@ -224,56 +321,12 @@ async def receive_receipt(
         "receipt": receipt,
     }
 
-    headers = {
-        "X-Bot-Secret": BOT_API_SECRET,
-        "Content-Type": "application/json",
-    }
-
     try:
-        response = await asyncio.to_thread(
-            requests.post,
-            f"{BACKEND_URL}/api/bot/deposit",
-            json=payload,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT,
+        data = await asyncio.to_thread(
+            backend_post,
+            "/api/bot/deposit",
+            payload,
         )
-
-        try:
-            data = response.json()
-        except ValueError:
-            logger.error(
-                "Non-JSON backend response: HTTP %s: %s",
-                response.status_code,
-                response.text[:500],
-            )
-            await processing.edit_text(
-                "❌ The deposit service returned an unexpected response. "
-                "Please try later or contact support.\n"
-                "የክፍያ አገልግሎቱ ያልተጠበቀ ምላሽ ሰጥቷል። ቆይተው ይሞክሩ "
-                "ወይም ድጋፍን ያነጋግሩ።"
-            )
-            context.user_data["waiting_for_receipt"] = True
-            return
-
-        logger.info(
-            "Deposit response user=%s HTTP=%s success=%s",
-            user.id,
-            response.status_code,
-            data.get("success"),
-        )
-
-        if not (200 <= response.status_code < 300) or not data.get("success"):
-            error = data.get(
-                "error",
-                data.get("message", "The receipt could not be processed."),
-            )
-            await processing.edit_text(
-                "❌ DEPOSIT NOT PROCESSED | ክፍያው አልተሳካም\n\n"
-                f"{error}\n\n"
-                "Check the receipt and try again. | ደረሰኙን አረጋግጠው እንደገና ይሞክሩ።"
-            )
-            context.user_data["waiting_for_receipt"] = True
-            return
 
         amount = data.get("amount")
         reference = data.get("reference", "")
@@ -327,7 +380,7 @@ async def receive_receipt(
         context.user_data["waiting_for_receipt"] = True
 
     except Exception:
-        logger.exception("Unexpected receipt processing error")
+        logger.exception("Receipt processing failed")
         await processing.edit_text(
             "❌ An unexpected error occurred. Please contact support.\n"
             "ያልተጠበቀ ችግር ተፈጥሯል። እባክዎ ድጋፍን ያነጋግሩ።"
@@ -341,10 +394,12 @@ async def receive_receipt(
 
 async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
+
     if not query:
         return
 
     await query.answer()
+
     user_id = update.effective_user.id if update.effective_user else 0
 
     if query.data == "deposit":
@@ -382,11 +437,16 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif query.data == "invite":
         link = f"https://t.me/guderbingo_bot?start=ref_{user_id}"
+
         await query.message.reply_text(
             "👥 INVITE FRIENDS | ጓደኞችን ይጋብዙ\n\n"
-            "Share this link with your friends:\n"
-            "ይህንን ሊንክ ለጓደኞችዎ ያጋሩ፦\n\n"
-            f"{link}",
+            "Share your personal invitation link with friends:\n"
+            "የግል የግብዣ ሊንክዎን ለጓደኞችዎ ያጋሩ፦\n\n"
+            f"{link}\n\n"
+            "New registrations through this link can be counted "
+            "in the Guder Bingo growth dashboard.\n"
+            "በዚህ ሊንክ የሚመዘገቡ አዳዲስ ተጫዋቾች በእድገት ዳሽቦርድ "
+            "ውስጥ ሊቆጠሩ ይችላሉ።",
             reply_markup=main_keyboard(),
         )
 
@@ -464,10 +524,18 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("app", open_app))
     application.add_handler(CommandHandler("cancel", cancel))
-    application.add_handler(CallbackQueryHandler(button_handler))
+
     application.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, receive_receipt)
+        CallbackQueryHandler(button_handler)
     )
+
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            receive_receipt,
+        )
+    )
+
     application.add_error_handler(error_handler)
 
     logger.info("Guder Bingo Telegram bot is starting.")
