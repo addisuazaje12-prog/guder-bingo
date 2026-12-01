@@ -305,8 +305,7 @@ Restricted manager access. Enter your private manager PIN.
 <div class="winner-title">🎉 BINGO! 🎉</div>
 <div style="font-size:20px;color:var(--gold);font-weight:900">እንኳን ደስ አለዎት!</div>
 <div id="winnerName" class="winner-name">Winner</div>
-<div id="winnerPrize" class="status">Prize | ሽልማት</div>
-<div id="winnerCard"></div>
+<div id="winnerCartela" class="status" style="font-size:22px;font-weight:900;color:var(--gold)">Cartela | ካርቴላ</div>
 <div id="winnerTimer" class="winner-timer">Next round begins shortly | ቀጣዩ ዙር በቅርቡ ይጀምራል</div>
 </div>
 </div>
@@ -558,7 +557,7 @@ return;
 list.forEach(w=>{
 const d=document.createElement('div');
 d.className='list-item';
-d.textContent=(w.winner_name||'Player')+' · Cartela '+w.cartela_no+' · '+money(w.prize_amount)+' ETB · '+(w.created_at||'');
+d.textContent=(w.winner_name||'Player')+' · Cartela '+w.cartela_no+' · '+(w.created_at||'');
 el.append(d);
 });
 }
@@ -568,15 +567,10 @@ const room=d.room||{};
 if(d.game_status!=='COMPLETED'||!room.winner_user_id)return;
 $('winnerScreen').classList.remove('hidden');
 const win=(d.winners||[]).find(w=>Number(w.room_id)===Number(d.room_id));
-const card=(d.selections||[]).find(s=>Number(s.cartela_no)===Number(room.winner_cartela));
-$('winnerName').textContent=win?.winner_name||'Winner | አሸናፊ';
-$('winnerPrize').textContent='Prize | ሽልማት: '+money(room.prize_amount||win?.prize_amount)+' ETB';
-$('winnerCard').innerHTML='';
-if(card){
-const label=document.createElement('div');
-label.textContent='Winning cartela | የአሸናፊው ካርቴላ #'+card.cartela_no;
-$('winnerCard').append(label,makeCardElement(card.numbers,d.called_numbers||[]));
-}
+const winnerName=win?.winner_name||room.winner_name||'Winner | አሸናፊ';
+const winningCartela=room.winner_cartela??win?.cartela_no??'--';
+$('winnerName').textContent=winnerName;
+$('winnerCartela').textContent='Winning Cartela | አሸናፊው ካርቴላ: #'+winningCartela;
 $('winnerTimer').textContent='Next round begins in '+(d.remaining_seconds??0)+' seconds | ቀጣዩ ዙር በቅርቡ ይጀምራል';
 if(lastWinnerRoom!==d.room_id&&audioUnlocked){
 lastWinnerRoom=d.room_id;
@@ -676,7 +670,7 @@ return;
 list.forEach(w=>{
 const x=document.createElement('div');
 x.className='list-item';
-x.textContent='Winner: '+(w.winner_name||'Player')+' · Session: '+(w.session||w.room_id||'')+' · Cartela: '+w.cartela_no+' · Prize: '+money(w.prize_amount)+' ETB · Date: '+(w.date||w.created_at||'');
+x.textContent='Winner: '+(w.winner_name||'Player')+' · Session: '+(w.session||w.room_id||'')+' · Cartela: '+w.cartela_no+' · Date: '+(w.date||w.created_at||'');
 el.append(x);
 });
 }catch(e){$('historyList').textContent=e.message;}
@@ -983,7 +977,7 @@ refreshWallet();
 if(!$('manager').classList.contains('hidden')&&managerPin&&!$('managerData').classList.contains('hidden')){
 loadManager();
 }
-},7000);
+},2000);
 </script>
 </body>
 </html>
