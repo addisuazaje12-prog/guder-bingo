@@ -1011,6 +1011,11 @@ def manager_overview():
                WHERE status IN ('PROVISIONAL','VERIFIED')"""
         ).fetchone()["n"]
 
+        # Manager-only current wallet liability (net ledger balance).
+        total_balance = conn.execute(
+            "SELECT COALESCE(SUM(amount),0) AS n FROM ledger_transactions"
+        ).fetchone()["n"]
+
         transactions = conn.execute(
             """SELECT l.*,u.first_name,u.username,u.telegram_id
                FROM ledger_transactions l
@@ -1079,6 +1084,7 @@ def manager_overview():
         players=players,
         deposit_count=deposit_count,
         total_deposits=round(float(total_deposits), 2),
+        total_balance=round(float(total_balance), 2),
         deposits=deposit_list,
         winners=winner_list,
         transactions=[dict(row) for row in transactions],
