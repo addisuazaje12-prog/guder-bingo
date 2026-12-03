@@ -20,6 +20,7 @@ from flask_cors import CORS
 # ============================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
 DB_PATH = os.environ.get(
     "GUDER_DB_PATH",
     os.path.join(BASE_DIR, "guder_bingo.db")
@@ -44,6 +45,7 @@ MIN_DEPOSIT = float(os.environ.get("MIN_DEPOSIT_ETB", "1"))
 MAX_DEPOSIT = float(os.environ.get("MAX_DEPOSIT_ETB", "100000"))
 
 CARTELA_STAKE = float(os.environ.get("CARTELA_STAKE_ETB", "10"))
+
 MIN_PLAY_BALANCE = float(
     os.environ.get("MIN_PLAY_BALANCE_ETB", str(CARTELA_STAKE))
 )
@@ -709,6 +711,7 @@ def config():
         winner_seconds=WINNER_SECONDS,
         number_call_interval=NUMBER_CALL_INTERVAL,
         deposit_verification="PROVISIONAL_UNTIL_MANAGER_REVIEW",
+        deposit_credit="IMMEDIATE",
         chapa_enabled=False,
         manager_pin_required=True,
     )
@@ -811,7 +814,9 @@ def extract_receipt_details(
 
     if supplied_amount not in (None, ""):
         try:
-            amount = float(supplied_amount)
+            amount = float(
+                str(supplied_amount).replace(",", "").strip()
+            )
 
         except (TypeError, ValueError):
             return None
@@ -838,8 +843,8 @@ def extract_receipt_details(
 
     if not reference:
         reference_patterns = [
-            r"(?:transaction\s*(?:id|no|number|reference)?|reference|txn\s*id|receipt\s*no)\s*[:#\-]?\s*([A-Z0-9\-]{5,50})",
-            r"(?:የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*[:#\-]?\s*([A-Z0-9\-]{5,50})",
+            r"(?:transaction\s*(?:id|no|number|reference)?|reference|txn\s*id|receipt\s*no)\s*[:#\-]?\s*([A-Z0-9\-]{3,50})",
+            r"(?:የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*[:#\-]?\s*([A-Z0-9\-]{3,50})",
         ]
 
         for pattern in reference_patterns:
@@ -855,7 +860,7 @@ def extract_receipt_details(
     if not (MIN_DEPOSIT <= amount <= MAX_DEPOSIT):
         return None
 
-    if len(reference) < 5 or len(reference) > 50:
+    if len(reference) < 3 or len(reference) > 50:
         return None
 
     return round(amount, 2), reference
@@ -868,6 +873,16 @@ def record_provisional_deposit(
     reference,
     receipt
 ):
+    """
+    Atomically records the receipt and immediately credits
+    the player's wallet.
+
+    The provisional deposit and ledger credit are written
+    inside the same database transaction.
+
+    A duplicate TeleBirr reference cannot be credited twice.
+    """
+
     cur = conn.execute(
         """INSERT INTO provisional_deposits(
                user_id,amount,payer_reference,receipt_text,status
@@ -902,13 +917,19 @@ def player_deposit():
     data = request.get_json(silent=True) or {}
 
     receipt = str(
-        data.get("receipt", data.get("receipt_text", ""))
+        data.get(
+            "receipt",
+            data.get("receipt_text", "")
+        )
     ).strip()
 
     details = extract_receipt_details(
         receipt,
         data.get("amount"),
-        data.get("payer_reference", data.get("reference"))
+        data.get(
+            "payer_reference",
+            data.get("reference")
+        )
     )
 
     if len(receipt) < 5 or len(receipt) > 5000 or not details:
@@ -922,6 +943,7 @@ def player_deposit():
 
     try:
         with db_transaction() as conn:
+
             deposit_id = record_provisional_deposit(
                 conn,
                 user["user_id"],
@@ -930,8 +952,12 @@ def player_deposit():
                 receipt
             )
 
-            # The provisional credit is available immediately.
-            balance = balance_for(conn, user["user_id"])
+            # IMMEDIATE WALLET CREDIT:
+            # This balance includes the provisional deposit.
+            balance = balance_for(
+                conn,
+                user["user_id"]
+            )
 
     except sqlite3.IntegrityError:
         return jsonify(
@@ -939,6 +965,13 @@ def player_deposit():
             error="This transaction reference has already been submitted.",
             error_am="ይህ የግብይት ቁጥር ከዚህ በፊት ተመዝግቧል።"
         ), 409
+
+    log.info(
+        "Provisional deposit credited: user_id=%s amount=%s deposit_id=%s",
+        user["user_id"],
+        amount,
+        deposit_id
+    )
 
     return jsonify(
         success=True,
@@ -951,9 +984,10 @@ def player_deposit():
         can_play=balance >= MIN_PLAY_BALANCE,
         can_select_cartela=balance >= MIN_PLAY_BALANCE,
         required_balance=MIN_PLAY_BALANCE,
+        deposit_credited=True,
         balance_message="Provisional playing credit added immediately.",
-        message="Receipt submitted. You can select a cartela now.",
-        message_am="ደረሰኙ ተልኳል። አሁን ካርቴላ መምረጥ ይችላሉ።",
+        message="Deposit credited to your wallet. You can select a cartela now.",
+        message_am="ገንዘቡ ወዲያውኑ ወደ ቦርሳዎ ተጨምሯል። አሁን ካርቴላ መምረጥ ይችላሉ።",
     )
 
 
@@ -976,8 +1010,13 @@ def bot_deposit():
 
     data = request.get_json(silent=True) or {}
 
-    telegram_id = str(data.get("user_id", "")).strip()
-    receipt = str(data.get("receipt", "")).strip()
+    telegram_id = str(
+        data.get("user_id", "")
+    ).strip()
+
+    receipt = str(
+        data.get("receipt", data.get("receipt_text", ""))
+    ).strip()
 
     if not telegram_id.isdigit():
         return jsonify(
@@ -985,7 +1024,7 @@ def bot_deposit():
             error="Invalid Telegram user."
         ), 400
 
-    if len(receipt) < 10 or len(receipt) > 5000:
+    if len(receipt) < 5 or len(receipt) > 5000:
         return jsonify(
             success=False,
             error="Receipt text is incomplete."
@@ -994,7 +1033,10 @@ def bot_deposit():
     details = extract_receipt_details(
         receipt,
         data.get("amount"),
-        data.get("payer_reference", data.get("reference"))
+        data.get(
+            "payer_reference",
+            data.get("reference")
+        )
     )
 
     if not details:
@@ -1007,6 +1049,7 @@ def bot_deposit():
 
     try:
         with db_transaction() as conn:
+
             conn.execute(
                 """INSERT INTO users(telegram_id,first_name,username)
                    VALUES(?,?,?)
@@ -1034,6 +1077,8 @@ def bot_deposit():
                 receipt
             )
 
+            # The bot and Mini App use the same user record
+            # and the same database ledger.
             balance = balance_for(
                 conn,
                 user["user_id"]
@@ -1044,6 +1089,13 @@ def bot_deposit():
             success=False,
             error="This transaction reference has already been submitted."
         ), 409
+
+    log.info(
+        "Bot deposit immediately credited: telegram_id=%s amount=%s deposit_id=%s",
+        telegram_id,
+        amount,
+        deposit_id
+    )
 
     return jsonify(
         success=True,
@@ -1056,7 +1108,9 @@ def bot_deposit():
         can_play=balance >= MIN_PLAY_BALANCE,
         can_select_cartela=balance >= MIN_PLAY_BALANCE,
         required_balance=MIN_PLAY_BALANCE,
-        message="Receipt submitted. Provisional playing credit added immediately.",
+        deposit_credited=True,
+        message="Deposit credited immediately. Player can select a cartela and play.",
+        message_am="ገንዘቡ ወዲያውኑ ተጨምሯል። ተጫዋቹ ካርቴላ መርጦ መጫወት ይችላል።",
     )
 
 
@@ -1080,7 +1134,10 @@ def deposit_status(deposit_id):
             (deposit_id, user["user_id"])
         ).fetchone()
 
-        balance = balance_for(conn, user["user_id"])
+        balance = balance_for(
+            conn,
+            user["user_id"]
+        )
 
     if not row:
         return jsonify(
@@ -1093,6 +1150,7 @@ def deposit_status(deposit_id):
         status="success",
         deposit=dict(row),
         balance=balance,
+        available_balance=balance,
         can_play=balance >= MIN_PLAY_BALANCE,
     )
 
@@ -1145,6 +1203,7 @@ def manager_overview():
         return denied
 
     with db_read() as conn:
+
         room = conn.execute(
             """SELECT * FROM game_rooms
                ORDER BY room_id DESC LIMIT 1"""
@@ -1305,6 +1364,7 @@ def manager_players():
         ), 400
 
     with db_read() as conn:
+
         total = conn.execute(
             "SELECT COUNT(*) AS n FROM users"
         ).fetchone()["n"]
@@ -1367,6 +1427,7 @@ def manager_transactions():
         ), 400
 
     with db_read() as conn:
+
         total = conn.execute(
             "SELECT COUNT(*) AS n FROM ledger_transactions"
         ).fetchone()["n"]
@@ -1414,6 +1475,7 @@ def manager_rooms():
         ), 400
 
     with db_read() as conn:
+
         rows = conn.execute(
             """SELECT r.*,
                       (SELECT COUNT(*) FROM cartelas c
@@ -1523,6 +1585,7 @@ def manager_verify_deposit(deposit_id):
         return denied
 
     with db_transaction() as conn:
+
         deposit = conn.execute(
             """SELECT * FROM provisional_deposits
                WHERE deposit_id=?""",
@@ -1564,6 +1627,7 @@ def manager_reject_deposit(deposit_id):
         return denied
 
     with db_transaction() as conn:
+
         deposit = conn.execute(
             """SELECT * FROM provisional_deposits
                WHERE deposit_id=?""",
@@ -1582,9 +1646,7 @@ def manager_reject_deposit(deposit_id):
                 error="Deposit has already been reviewed."
             ), 409
 
-        # Reverse the complete provisional credit.
-        # If some credit has already been spent, the player's
-        # balance can become negative until the balance is repaid.
+        # Reverse the provisional credit if a manager rejects it.
         add_ledger_entry(
             conn,
             deposit["user_id"],
@@ -1622,6 +1684,7 @@ def manager_winners():
         return denied
 
     with db_read() as conn:
+
         rows = conn.execute(
             """SELECT gr.room_id,gr.cartela_no,gr.prize_amount,
                       gr.created_at,gr.winning_pattern,
@@ -1660,6 +1723,7 @@ def game_state():
     user = authenticated_user()
 
     with db_read() as conn:
+
         active = conn.execute(
             """SELECT * FROM game_rooms
                WHERE status IN (
@@ -1708,7 +1772,7 @@ def game_state():
             (rid,)
         ).fetchall()
 
-        # Public winner information intentionally excludes prize amounts.
+        # Public winner information excludes prize amounts.
         winners = conn.execute(
             """SELECT gr.room_id,gr.cartela_no,gr.created_at,
                       u.first_name,u.username,u.telegram_id
@@ -1806,7 +1870,6 @@ def game_state():
         for row in winners
     ]
 
-    # Hide internal winner identifiers and prize details from public state.
     public_room = dict(latest)
     public_room.pop("prize_amount", None)
     public_room.pop("winner_user_id", None)
@@ -1867,6 +1930,7 @@ def game_state():
 @app.get("/api/cartelas/available")
 def available_cartelas():
     with db_read() as conn:
+
         room = conn.execute(
             """SELECT * FROM game_rooms
                WHERE status IN ('OPEN','REGISTRATION')
@@ -1905,11 +1969,6 @@ def available_cartelas():
 # CARTELA SELECTION
 # ============================================================
 
-def balance_for_after_selection(user_id):
-    with db_read() as conn:
-        return balance_for(conn, user_id)
-
-
 @app.post("/api/cartela/select")
 def select_cartela():
     user, error = require_user()
@@ -1921,7 +1980,10 @@ def select_cartela():
 
     try:
         cartela_no = int(
-            data.get("cartela_number", data.get("cartela_no"))
+            data.get(
+                "cartela_number",
+                data.get("cartela_no")
+            )
         )
 
     except (ValueError, TypeError):
@@ -1937,6 +1999,9 @@ def select_cartela():
         ), 400
 
     with db_transaction() as conn:
+
+        # Always check the latest committed wallet balance.
+        # This includes immediately credited provisional deposits.
         balance = balance_for(
             conn,
             user["user_id"]
@@ -1948,10 +2013,10 @@ def select_cartela():
                 status="insufficient_balance",
                 balance=balance,
                 required_balance=MIN_PLAY_BALANCE,
-                error="Insufficient balance.",
-                error_am="በቂ ቀሪ ሂሳብ የለዎትም።",
-                message="Please deposit before selecting a cartela.",
-                message_am="ካርቴላ ከመምረጥዎ በፊት ገንዘብ ያስገቡ።",
+                error="Your wallet balance is below the cartela stake.",
+                error_am="የቦርሳዎ ቀሪ ሂሳብ ከካርቴላ ክፍያ በታች ነው።",
+                message="Please deposit to continue playing.",
+                message_am="መጫወትዎን ለመቀጠል ገንዘብ ያስገቡ።",
             ), 403
 
         room = conn.execute(
@@ -2012,6 +2077,7 @@ def select_cartela():
                 error="This cartela is already selected."
             ), 409
 
+        # Deduct the stake only after successful cartela insertion.
         add_ledger_entry(
             conn,
             user["user_id"],
@@ -2034,6 +2100,7 @@ def select_cartela():
         numbers=matrix,
         room_id=room["room_id"],
         balance=new_balance,
+        available_balance=new_balance,
         can_play=new_balance >= MIN_PLAY_BALANCE,
         selection_color="green",
     )
@@ -2051,6 +2118,7 @@ def claim_bingo():
         return error
 
     with db_transaction() as conn:
+
         room = conn.execute(
             """SELECT * FROM game_rooms
                WHERE status='PLAYING'
@@ -2165,6 +2233,7 @@ def claim_bingo():
 @app.get("/api/game/history")
 def game_history():
     with db_read() as conn:
+
         rows = conn.execute(
             """SELECT gr.room_id,gr.cartela_no,
                       gr.winning_pattern,gr.created_at,u.first_name
@@ -2269,7 +2338,9 @@ def admin_review_deposit_alias():
             error="Invalid deposit ID."
         ), 400
 
-    action = str(data.get("action", "")).upper()
+    action = str(
+        data.get("action", "")
+    ).upper()
 
     if action == "APPROVE":
         return manager_verify_deposit(deposit_id)
