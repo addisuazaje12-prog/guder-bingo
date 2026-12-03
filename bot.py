@@ -21,7 +21,7 @@ from telegram.ext import (
 
 # ============================================================
 # GUDER BINGO TELEGRAM BOT
-# Compatible with the Guder Bingo Flask backend:
+# Compatible with Guder Bingo Flask backend:
 # POST /api/bot/deposit
 # ============================================================
 
@@ -32,11 +32,22 @@ APP_URL = os.environ.get(
     "https://guder-bingo.ethiodeploy.app",
 ).strip().rstrip("/")
 
-BACKEND_URL = os.environ.get("BACKEND_URL", APP_URL).strip().rstrip("/")
+BACKEND_URL = os.environ.get(
+    "BACKEND_URL",
+    APP_URL,
+).strip().rstrip("/")
+
 BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
 
-TELEBIRR_NUMBER = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
-SUPPORT_NUMBER = os.environ.get("SUPPORT_NUMBER", "0913706670").strip()
+TELEBIRR_NUMBER = os.environ.get(
+    "TELEBIRR_NUMBER",
+    "0913706670",
+).strip()
+
+SUPPORT_NUMBER = os.environ.get(
+    "SUPPORT_NUMBER",
+    "0913706670",
+).strip()
 
 REQUEST_TIMEOUT = 30
 
@@ -44,6 +55,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+
 logger = logging.getLogger("guder-bingo-bot")
 
 
@@ -205,6 +217,7 @@ async def receive_receipt(
 
     if not BOT_API_SECRET:
         logger.error("BOT_API_SECRET is missing")
+
         await message.reply_text(
             "❌ Deposit service configuration error. Please contact support.\n"
             "የክፍያ አገልግሎቱ ላይ የውቅር ችግር አለ። ድጋፍን ያነጋግሩ።"
@@ -240,18 +253,21 @@ async def receive_receipt(
 
         try:
             data = response.json()
+
         except ValueError:
             logger.error(
                 "Non-JSON backend response: HTTP %s: %s",
                 response.status_code,
                 response.text[:500],
             )
+
             await processing.edit_text(
                 "❌ The deposit service returned an unexpected response. "
                 "Please try later or contact support.\n"
                 "የክፍያ አገልግሎቱ ያልተጠበቀ ምላሽ ሰጥቷል። ቆይተው ይሞክሩ "
                 "ወይም ድጋፍን ያነጋግሩ።"
             )
+
             context.user_data["waiting_for_receipt"] = True
             return
 
@@ -267,35 +283,48 @@ async def receive_receipt(
                 "error",
                 data.get("message", "The receipt could not be processed."),
             )
+
             await processing.edit_text(
                 "❌ DEPOSIT NOT PROCESSED | ክፍያው አልተሳካም\n\n"
                 f"{error}\n\n"
                 "Check the receipt and try again. | ደረሰኙን አረጋግጠው እንደገና ይሞክሩ።"
             )
+
             context.user_data["waiting_for_receipt"] = True
             return
 
         amount = data.get("amount")
         reference = data.get("reference", "")
         status = str(data.get("status", "")).upper()
+        balance = data.get("balance")
 
         if status != "PROVISIONAL" or not reference or amount is None:
             logger.warning("Unexpected deposit response: %r", data)
+
             await processing.edit_text(
                 "⚠️ The server did not return the expected deposit details. "
                 "Please contact support before resubmitting this receipt.\n"
                 "ስርዓቱ የሚጠበቀውን የክፍያ መረጃ አልመለሰም። ደረሰኙን እንደገና "
                 "ከመላክዎ በፊት ድጋፍን ያነጋግሩ።"
             )
+
             context.user_data["waiting_for_receipt"] = False
             return
 
         context.user_data["waiting_for_receipt"] = False
 
+        balance_message = ""
+
+        if balance is not None:
+            balance_message = (
+                f"\nWallet balance | የኪስ ቦርሳ ሂሳብ: {balance} ETB\n"
+            )
+
         await processing.edit_text(
             "✅ RECEIPT SUBMITTED | ደረሰኙ ተቀብሏል!\n\n"
             f"Amount | መጠን: {amount} ETB\n"
-            f"Transaction reference | የግብይት መለያ: {reference}\n\n"
+            f"Transaction reference | የግብይት መለያ: {reference}\n"
+            f"{balance_message}\n"
             "Your provisional playing credit has been added. "
             "You can now open the Mini App and select an available cartela "
             "when selection is open.\n"
@@ -308,6 +337,7 @@ async def receive_receipt(
 
     except requests.exceptions.Timeout:
         logger.exception("Deposit request timed out")
+
         await processing.edit_text(
             "⏳ The service timed out. Your receipt may already have been "
             "processed. Check your wallet in the Mini App before sending "
@@ -316,22 +346,27 @@ async def receive_receipt(
             "ተሰርቶ ሊሆን ይችላል። ደረሰኙን እንደገና ከመላክዎ በፊት "
             "በMini App የኪስ ቦርሳ ሂሳብዎን ይመልከቱ።"
         )
+
         context.user_data["waiting_for_receipt"] = False
 
     except requests.exceptions.RequestException:
         logger.exception("Deposit connection failed")
+
         await processing.edit_text(
             "❌ Could not connect to the deposit service. Please try later.\n"
             "ከክፍያ አገልግሎቱ ጋር መገናኘት አልተቻለም። ቆይተው ይሞክሩ።"
         )
+
         context.user_data["waiting_for_receipt"] = True
 
     except Exception:
         logger.exception("Unexpected receipt processing error")
+
         await processing.edit_text(
             "❌ An unexpected error occurred. Please contact support.\n"
             "ያልተጠበቀ ችግር ተፈጥሯል። እባክዎ ድጋፍን ያነጋግሩ።"
         )
+
         context.user_data["waiting_for_receipt"] = True
 
 
@@ -339,13 +374,22 @@ async def receive_receipt(
 # INLINE BUTTON HANDLER
 # ============================================================
 
-async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def button_handler(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     query = update.callback_query
+
     if not query:
         return
 
     await query.answer()
-    user_id = update.effective_user.id if update.effective_user else 0
+
+    user_id = (
+        update.effective_user.id
+        if update.effective_user
+        else 0
+    )
 
     if query.data == "deposit":
         await deposit_instructions(update, context)
@@ -382,6 +426,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif query.data == "invite":
         link = f"https://t.me/guderbingo_bot?start=ref_{user_id}"
+
         await query.message.reply_text(
             "👥 INVITE FRIENDS | ጓደኞችን ይጋብዙ\n\n"
             "Share this link with your friends:\n"
@@ -422,7 +467,10 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # ERROR HANDLER / BOT COMMANDS
 # ============================================================
 
-async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
     logger.error(
         "Telegram bot encountered an error",
         exc_info=context.error,
@@ -443,16 +491,24 @@ async def post_init(application: Application):
 
 def main():
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN environment variable is missing.")
+        raise RuntimeError(
+            "BOT_TOKEN environment variable is missing."
+        )
 
     if not BOT_API_SECRET:
-        raise RuntimeError("BOT_API_SECRET environment variable is missing.")
+        raise RuntimeError(
+            "BOT_API_SECRET environment variable is missing."
+        )
 
     if not APP_URL.startswith("https://"):
-        raise RuntimeError("APP_URL must be a valid HTTPS address.")
+        raise RuntimeError(
+            "APP_URL must be a valid HTTPS address."
+        )
 
     if not BACKEND_URL.startswith("https://"):
-        raise RuntimeError("BACKEND_URL must be a valid HTTPS address.")
+        raise RuntimeError(
+            "BACKEND_URL must be a valid HTTPS address."
+        )
 
     application = (
         Application.builder()
@@ -461,17 +517,36 @@ def main():
         .build()
     )
 
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("app", open_app))
-    application.add_handler(CommandHandler("cancel", cancel))
-    application.add_handler(CallbackQueryHandler(button_handler))
     application.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, receive_receipt)
+        CommandHandler("start", start)
     )
+
+    application.add_handler(
+        CommandHandler("app", open_app)
+    )
+
+    application.add_handler(
+        CommandHandler("cancel", cancel)
+    )
+
+    application.add_handler(
+        CallbackQueryHandler(button_handler)
+    )
+
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            receive_receipt,
+        )
+    )
+
     application.add_error_handler(error_handler)
 
     logger.info("Guder Bingo Telegram bot is starting.")
-    application.run_polling(drop_pending_updates=False)
+
+    application.run_polling(
+        drop_pending_updates=False
+    )
 
 
 if __name__ == "__main__":
