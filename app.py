@@ -14,20 +14,40 @@ from contextlib import contextmanager
 from flask import Flask, request, jsonify, send_from_directory, abort
 from flask_cors import CORS
 
+
+# ============================================================
+# CONFIGURATION
+# ============================================================
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.environ.get("GUDER_DB_PATH", os.path.join(BASE_DIR, "guder_bingo.db"))
+DB_PATH = os.environ.get(
+    "GUDER_DB_PATH",
+    os.path.join(BASE_DIR, "guder_bingo.db")
+)
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
-APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
-ADMIN_PIN = os.environ.get("ADMIN_PIN", "191919" if APP_ENV == "development" else "").strip()
 
-PAYMENT_PHONE = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
+APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
+
+ADMIN_PIN = os.environ.get(
+    "ADMIN_PIN",
+    "191919" if APP_ENV == "development" else ""
+).strip()
+
+PAYMENT_PHONE = os.environ.get(
+    "TELEBIRR_NUMBER",
+    "0913706670"
+).strip()
+
 MIN_DEPOSIT = float(os.environ.get("MIN_DEPOSIT_ETB", "1"))
 MAX_DEPOSIT = float(os.environ.get("MAX_DEPOSIT_ETB", "100000"))
 
 CARTELA_STAKE = float(os.environ.get("CARTELA_STAKE_ETB", "10"))
-MIN_PLAY_BALANCE = float(os.environ.get("MIN_PLAY_BALANCE_ETB", str(CARTELA_STAKE)))
+MIN_PLAY_BALANCE = float(
+    os.environ.get("MIN_PLAY_BALANCE_ETB", str(CARTELA_STAKE))
+)
+
 MAX_CARTELAS = 800
 
 SELECTION_SECONDS = 30
@@ -47,6 +67,7 @@ BINGO_RANGES = {
 
 app = Flask(__name__, static_folder=BASE_DIR)
 app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
 CORS(app, resources={r"/api/*": {"origins": "*"}})
 
 logging.basicConfig(level=logging.INFO)
@@ -60,22 +81,28 @@ log = logging.getLogger("guder-bingo")
 def connect_db():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
+
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+
     return conn
 
 
 @contextmanager
 def db_transaction():
     conn = connect_db()
+
     try:
         conn.execute("BEGIN IMMEDIATE")
         yield conn
         conn.commit()
+
     except Exception:
         conn.rollback()
         raise
+
     finally:
         conn.close()
 
@@ -83,23 +110,33 @@ def db_transaction():
 @contextmanager
 def db_read():
     conn = connect_db()
+
     try:
         yield conn
+
     finally:
         conn.close()
 
 
 def table_columns(conn, table):
-    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    return {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})")
+    }
 
 
 def add_column_if_missing(conn, table, column, definition):
     if column not in table_columns(conn, table):
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        )
 
 
 def init_db():
+    os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
+
     with db_transaction() as conn:
+
         statements = [
             """CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -109,6 +146,7 @@ def init_db():
                 phone_number TEXT NOT NULL DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )""",
+
             """CREATE TABLE IF NOT EXISTS game_rooms (
                 room_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 status TEXT NOT NULL DEFAULT 'OPEN',
@@ -120,6 +158,7 @@ def init_db():
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 completed_at TEXT
             )""",
+
             """CREATE TABLE IF NOT EXISTS ledger_transactions (
                 txn_id TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL,
@@ -129,6 +168,7 @@ def init_db():
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(user_id) REFERENCES users(user_id)
             )""",
+
             """CREATE TABLE IF NOT EXISTS provisional_deposits (
                 deposit_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -141,6 +181,7 @@ def init_db():
                 reviewed_at TEXT,
                 FOREIGN KEY(user_id) REFERENCES users(user_id)
             )""",
+
             """CREATE TABLE IF NOT EXISTS cartelas (
                 cartela_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 room_id INTEGER NOT NULL,
@@ -152,6 +193,7 @@ def init_db():
                 FOREIGN KEY(room_id) REFERENCES game_rooms(room_id),
                 FOREIGN KEY(user_id) REFERENCES users(user_id)
             )""",
+
             """CREATE TABLE IF NOT EXISTS called_numbers (
                 call_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 room_id INTEGER NOT NULL,
@@ -160,6 +202,7 @@ def init_db():
                 UNIQUE(room_id, number),
                 FOREIGN KEY(room_id) REFERENCES game_rooms(room_id)
             )""",
+
             """CREATE TABLE IF NOT EXISTS game_results (
                 result_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 room_id INTEGER NOT NULL UNIQUE,
@@ -176,18 +219,38 @@ def init_db():
         for sql in statements:
             conn.execute(sql)
 
-        add_column_if_missing(conn, "game_rooms", "prize_amount", "REAL NOT NULL DEFAULT 0")
-        add_column_if_missing(conn, "game_results", "prize_amount", "REAL NOT NULL DEFAULT 0")
-        add_column_if_missing(conn, "users", "phone_number", "TEXT NOT NULL DEFAULT ''")
+        add_column_if_missing(
+            conn,
+            "game_rooms",
+            "prize_amount",
+            "REAL NOT NULL DEFAULT 0"
+        )
+
+        add_column_if_missing(
+            conn,
+            "game_results",
+            "prize_amount",
+            "REAL NOT NULL DEFAULT 0"
+        )
+
+        add_column_if_missing(
+            conn,
+            "users",
+            "phone_number",
+            "TEXT NOT NULL DEFAULT ''"
+        )
 
         latest = conn.execute(
-            "SELECT room_id, status FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+            """SELECT room_id,status
+               FROM game_rooms
+               ORDER BY room_id DESC LIMIT 1"""
         ).fetchone()
 
         if not latest:
             conn.execute(
-                "INSERT INTO game_rooms(status, selection_ends_at) VALUES('OPEN', ?)",
-                (int(time.time()) + SELECTION_SECONDS,),
+                """INSERT INTO game_rooms(status,selection_ends_at)
+                   VALUES('OPEN',?)""",
+                (int(time.time()) + SELECTION_SECONDS,)
             )
 
 
@@ -213,7 +276,8 @@ def verify_telegram_init_data(init_data):
             return None
 
         check_string = "\n".join(
-            f"{key}={value}" for key, value in sorted(values.items())
+            f"{key}={value}"
+            for key, value in sorted(values.items())
         )
 
         secret = hmac.new(
@@ -232,6 +296,7 @@ def verify_telegram_init_data(init_data):
             return None
 
         tg_user = json.loads(values.get("user", "{}"))
+
         return tg_user if tg_user.get("id") else None
 
     except Exception:
@@ -261,16 +326,16 @@ def authenticated_user():
 
     with db_transaction() as conn:
         conn.execute(
-            """INSERT INTO users(telegram_id, first_name, username)
+            """INSERT INTO users(telegram_id,first_name,username)
                VALUES(?,?,?)
                ON CONFLICT(telegram_id) DO UPDATE SET
-                 first_name=excluded.first_name,
-                 username=excluded.username""",
+                   first_name=excluded.first_name,
+                   username=excluded.username""",
             (
                 telegram_id,
                 str(tg_user.get("first_name", ""))[:100],
                 str(tg_user.get("username", ""))[:100],
-            ),
+            )
         )
 
         row = conn.execute(
@@ -304,8 +369,10 @@ def require_user():
 
 def balance_for(conn, user_id):
     row = conn.execute(
-        "SELECT COALESCE(SUM(amount),0) AS balance FROM ledger_transactions WHERE user_id=?",
-        (user_id,),
+        """SELECT COALESCE(SUM(amount),0) AS balance
+           FROM ledger_transactions
+           WHERE user_id=?""",
+        (user_id,)
     ).fetchone()
 
     return round(float(row["balance"]), 2)
@@ -315,15 +382,16 @@ def add_ledger_entry(conn, user_id, amount, txn_type, reference):
     reference_id = f"{txn_type}_{reference}"
 
     conn.execute(
-        """INSERT INTO ledger_transactions(txn_id,user_id,amount,txn_type,reference_id)
-           VALUES(?,?,?,?,?)""",
+        """INSERT INTO ledger_transactions(
+               txn_id,user_id,amount,txn_type,reference_id
+           ) VALUES(?,?,?,?,?)""",
         (
             f"{txn_type}_{reference}_{time.time_ns()}",
             user_id,
             round(float(amount), 2),
             txn_type,
             reference_id,
-        ),
+        )
     )
 
 
@@ -341,6 +409,7 @@ def generate_cartela(room_id, cartela_no):
     ]
 
     matrix[2][2] = "FREE"
+
     return matrix
 
 
@@ -348,6 +417,7 @@ def winning_patterns(matrix, called):
     called = {int(n) for n in called}
 
     lines = [matrix[row] for row in range(5)]
+
     lines += [
         [matrix[row][col] for row in range(5)]
         for col in range(5)
@@ -372,8 +442,9 @@ def winning_patterns(matrix, called):
 
 def create_next_room(conn):
     conn.execute(
-        "INSERT INTO game_rooms(status,selection_ends_at) VALUES('OPEN',?)",
-        (int(time.time()) + SELECTION_SECONDS,),
+        """INSERT INTO game_rooms(status,selection_ends_at)
+           VALUES('OPEN',?)""",
+        (int(time.time()) + SELECTION_SECONDS,)
     )
 
 
@@ -385,15 +456,19 @@ def game_engine_once():
     now = int(time.time())
 
     with db_transaction() as conn:
+
         room = conn.execute(
             """SELECT * FROM game_rooms
-               WHERE status IN ('OPEN','REGISTRATION','PREPARATION','PLAYING')
+               WHERE status IN (
+                   'OPEN','REGISTRATION','PREPARATION','PLAYING'
+               )
                ORDER BY room_id DESC LIMIT 1"""
         ).fetchone()
 
         if not room:
             latest = conn.execute(
-                "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+                """SELECT * FROM game_rooms
+                   ORDER BY room_id DESC LIMIT 1"""
             ).fetchone()
 
             if not latest or latest["status"] == "CANCELLED":
@@ -402,8 +477,9 @@ def game_engine_once():
 
             if latest["status"] == "COMPLETED":
                 completed = conn.execute(
-                    "SELECT strftime('%s',completed_at) AS t FROM game_rooms WHERE room_id=?",
-                    (latest["room_id"],),
+                    """SELECT strftime('%s',completed_at) AS t
+                       FROM game_rooms WHERE room_id=?""",
+                    (latest["room_id"],)
                 ).fetchone()
 
                 if (
@@ -423,29 +499,35 @@ def game_engine_once():
 
             if not end:
                 conn.execute(
-                    "UPDATE game_rooms SET selection_ends_at=? WHERE room_id=?",
-                    (now + SELECTION_SECONDS, rid),
+                    """UPDATE game_rooms
+                       SET selection_ends_at=?
+                       WHERE room_id=?""",
+                    (now + SELECTION_SECONDS, rid)
                 )
 
             elif now >= int(end):
                 count = conn.execute(
-                    "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+                    """SELECT COUNT(*) AS n
+                       FROM cartelas WHERE room_id=?""",
                     (rid,)
                 ).fetchone()["n"]
 
                 if count == 0:
                     conn.execute(
                         """UPDATE game_rooms
-                           SET status='CANCELLED',completed_at=CURRENT_TIMESTAMP
+                           SET status='CANCELLED',
+                               completed_at=CURRENT_TIMESTAMP
                            WHERE room_id=?""",
-                        (rid,),
+                        (rid,)
                     )
+
                 else:
                     conn.execute(
                         """UPDATE game_rooms
-                           SET status='PREPARATION',preparation_ends_at=?
+                           SET status='PREPARATION',
+                               preparation_ends_at=?
                            WHERE room_id=?""",
-                        (now + PREPARATION_SECONDS, rid),
+                        (now + PREPARATION_SECONDS, rid)
                     )
 
         elif status == "PREPARATION":
@@ -454,7 +536,9 @@ def game_engine_once():
                 and now >= int(room["preparation_ends_at"])
             ):
                 conn.execute(
-                    "UPDATE game_rooms SET status='PLAYING' WHERE room_id=?",
+                    """UPDATE game_rooms
+                       SET status='PLAYING'
+                       WHERE room_id=?""",
                     (rid,)
                 )
 
@@ -464,7 +548,7 @@ def game_engine_once():
                    FROM called_numbers
                    WHERE room_id=?
                    ORDER BY call_id DESC LIMIT 1""",
-                (rid,),
+                (rid,)
             ).fetchone()
 
             last_time = int(last["t"]) if last and last["t"] else 0
@@ -473,7 +557,8 @@ def game_engine_once():
                 called = {
                     row["number"]
                     for row in conn.execute(
-                        "SELECT number FROM called_numbers WHERE room_id=?",
+                        """SELECT number FROM called_numbers
+                           WHERE room_id=?""",
                         (rid,)
                     ).fetchall()
                 }
@@ -485,15 +570,18 @@ def game_engine_once():
 
                 if remaining:
                     conn.execute(
-                        "INSERT INTO called_numbers(room_id,number) VALUES(?,?)",
-                        (rid, random.choice(remaining)),
+                        """INSERT INTO called_numbers(room_id,number)
+                           VALUES(?,?)""",
+                        (rid, random.choice(remaining))
                     )
+
                 else:
                     conn.execute(
                         """UPDATE game_rooms
-                           SET status='COMPLETED',completed_at=CURRENT_TIMESTAMP
+                           SET status='COMPLETED',
+                               completed_at=CURRENT_TIMESTAMP
                            WHERE room_id=?""",
-                        (rid,),
+                        (rid,)
                     )
 
 
@@ -507,12 +595,14 @@ def start_game_engine():
     with _engine_lock:
         if _engine_started:
             return
+
         _engine_started = True
 
     def loop():
         while True:
             try:
                 game_engine_once()
+
             except Exception:
                 log.exception("Game engine error")
 
@@ -536,7 +626,11 @@ def ensure_engine_started():
 
 @app.get("/")
 def home():
-    return send_from_directory(BASE_DIR, "index.html", conditional=True)
+    return send_from_directory(
+        BASE_DIR,
+        "index.html",
+        conditional=True
+    )
 
 
 @app.get("/health")
@@ -575,6 +669,7 @@ def amharic_audio(filename):
     )
 
     response.headers["Cache-Control"] = "public, max-age=3600"
+
     return response
 
 
@@ -620,7 +715,7 @@ def config():
 
 
 # ============================================================
-# PLAYER PROFILE / WALLET
+# PLAYER PROFILE
 # ============================================================
 
 @app.post("/api/profile/phone")
@@ -631,7 +726,12 @@ def update_phone():
         return error
 
     data = request.get_json(silent=True) or {}
-    phone = re.sub(r"[\s\-]", "", str(data.get("phone", "")))
+
+    phone = re.sub(
+        r"[\s\-]",
+        "",
+        str(data.get("phone", ""))
+    )
 
     if not re.fullmatch(r"\+?[0-9]{9,15}", phone):
         return jsonify(
@@ -641,8 +741,9 @@ def update_phone():
 
     with db_transaction() as conn:
         conn.execute(
-            "UPDATE users SET phone_number=? WHERE user_id=?",
-            (phone, user["user_id"]),
+            """UPDATE users SET phone_number=?
+               WHERE user_id=?""",
+            (phone, user["user_id"])
         )
 
     return jsonify(
@@ -651,6 +752,10 @@ def update_phone():
         message="Phone number saved."
     )
 
+
+# ============================================================
+# PLAYER WALLET
+# ============================================================
 
 @app.get("/api/wallet")
 def wallet():
@@ -667,29 +772,47 @@ def wallet():
                FROM ledger_transactions
                WHERE user_id=?
                ORDER BY created_at DESC LIMIT 50""",
-            (user["user_id"],),
+            (user["user_id"],)
         ).fetchall()
+
+        provisional_total = conn.execute(
+            """SELECT COALESCE(SUM(amount),0) AS total
+               FROM provisional_deposits
+               WHERE user_id=? AND status='PROVISIONAL'""",
+            (user["user_id"],)
+        ).fetchone()["total"]
+
+    can_play = balance >= MIN_PLAY_BALANCE
 
     return jsonify(
         success=True,
         status="success",
         balance=balance,
+        available_balance=balance,
+        provisional_deposits=round(float(provisional_total), 2),
         transactions=[dict(row) for row in transactions],
-        can_select_cartela=balance >= MIN_PLAY_BALANCE,
+        can_select_cartela=can_play,
+        can_play=can_play,
+        required_balance=MIN_PLAY_BALANCE,
     )
 
 
 # ============================================================
-# DEPOSIT RECEIPT SUBMISSION
+# DEPOSIT RECEIPT PROCESSING
 # ============================================================
 
-def extract_receipt_details(receipt, supplied_amount=None, supplied_reference=None):
+def extract_receipt_details(
+    receipt,
+    supplied_amount=None,
+    supplied_reference=None
+):
     amount = None
     reference = str(supplied_reference or "").strip()
 
     if supplied_amount not in (None, ""):
         try:
             amount = float(supplied_amount)
+
         except (TypeError, ValueError):
             return None
 
@@ -705,8 +828,11 @@ def extract_receipt_details(receipt, supplied_amount=None, supplied_reference=No
 
             if match:
                 try:
-                    amount = float(match.group(1).replace(",", ""))
+                    amount = float(
+                        match.group(1).replace(",", "")
+                    )
                     break
+
                 except ValueError:
                     pass
 
@@ -735,12 +861,18 @@ def extract_receipt_details(receipt, supplied_amount=None, supplied_reference=No
     return round(amount, 2), reference
 
 
-def record_provisional_deposit(conn, user_id, amount, reference, receipt):
+def record_provisional_deposit(
+    conn,
+    user_id,
+    amount,
+    reference,
+    receipt
+):
     cur = conn.execute(
         """INSERT INTO provisional_deposits(
                user_id,amount,payer_reference,receipt_text,status
            ) VALUES(?,?,?,?,'PROVISIONAL')""",
-        (user_id, amount, reference, receipt),
+        (user_id, amount, reference, receipt)
     )
 
     deposit_id = cur.lastrowid
@@ -755,6 +887,10 @@ def record_provisional_deposit(conn, user_id, amount, reference, receipt):
 
     return deposit_id
 
+
+# ============================================================
+# PLAYER DEPOSIT
+# ============================================================
 
 @app.post("/api/deposit")
 def player_deposit():
@@ -772,7 +908,7 @@ def player_deposit():
     details = extract_receipt_details(
         receipt,
         data.get("amount"),
-        data.get("payer_reference", data.get("reference")),
+        data.get("payer_reference", data.get("reference"))
     )
 
     if len(receipt) < 5 or len(receipt) > 5000 or not details:
@@ -794,10 +930,14 @@ def player_deposit():
                 receipt
             )
 
+            # The provisional credit is available immediately.
+            balance = balance_for(conn, user["user_id"])
+
     except sqlite3.IntegrityError:
         return jsonify(
             success=False,
-            error="This transaction reference has already been submitted."
+            error="This transaction reference has already been submitted.",
+            error_am="ይህ የግብይት ቁጥር ከዚህ በፊት ተመዝግቧል።"
         ), 409
 
     return jsonify(
@@ -806,11 +946,20 @@ def player_deposit():
         amount=amount,
         reference=reference,
         deposit_id=deposit_id,
+        balance=balance,
+        available_balance=balance,
+        can_play=balance >= MIN_PLAY_BALANCE,
+        can_select_cartela=balance >= MIN_PLAY_BALANCE,
+        required_balance=MIN_PLAY_BALANCE,
         balance_message="Provisional playing credit added immediately.",
         message="Receipt submitted. You can select a cartela now.",
         message_am="ደረሰኙ ተልኳል። አሁን ካርቴላ መምረጥ ይችላሉ።",
     )
 
+
+# ============================================================
+# BOT DEPOSIT
+# ============================================================
 
 @app.post("/api/bot/deposit")
 def bot_deposit():
@@ -862,17 +1011,18 @@ def bot_deposit():
                 """INSERT INTO users(telegram_id,first_name,username)
                    VALUES(?,?,?)
                    ON CONFLICT(telegram_id) DO UPDATE SET
-                   first_name=excluded.first_name,
-                   username=excluded.username""",
+                       first_name=excluded.first_name,
+                       username=excluded.username""",
                 (
                     telegram_id,
                     str(data.get("first_name", ""))[:100],
                     str(data.get("username", ""))[:100],
-                ),
+                )
             )
 
             user = conn.execute(
-                "SELECT * FROM users WHERE telegram_id=?",
+                """SELECT * FROM users
+                   WHERE telegram_id=?""",
                 (telegram_id,)
             ).fetchone()
 
@@ -882,6 +1032,11 @@ def bot_deposit():
                 amount,
                 reference,
                 receipt
+            )
+
+            balance = balance_for(
+                conn,
+                user["user_id"]
             )
 
     except sqlite3.IntegrityError:
@@ -896,9 +1051,18 @@ def bot_deposit():
         amount=amount,
         reference=reference,
         deposit_id=deposit_id,
+        balance=balance,
+        available_balance=balance,
+        can_play=balance >= MIN_PLAY_BALANCE,
+        can_select_cartela=balance >= MIN_PLAY_BALANCE,
+        required_balance=MIN_PLAY_BALANCE,
         message="Receipt submitted. Provisional playing credit added immediately.",
     )
 
+
+# ============================================================
+# PLAYER DEPOSIT STATUS
+# ============================================================
 
 @app.get("/api/deposits/<int:deposit_id>")
 def deposit_status(deposit_id):
@@ -913,8 +1077,10 @@ def deposit_status(deposit_id):
                       created_at,reviewed_at
                FROM provisional_deposits
                WHERE deposit_id=? AND user_id=?""",
-            (deposit_id, user["user_id"]),
+            (deposit_id, user["user_id"])
         ).fetchone()
+
+        balance = balance_for(conn, user["user_id"])
 
     if not row:
         return jsonify(
@@ -925,7 +1091,9 @@ def deposit_status(deposit_id):
     return jsonify(
         success=True,
         status="success",
-        deposit=dict(row)
+        deposit=dict(row),
+        balance=balance,
+        can_play=balance >= MIN_PLAY_BALANCE,
     )
 
 
@@ -978,7 +1146,8 @@ def manager_overview():
 
     with db_read() as conn:
         room = conn.execute(
-            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+            """SELECT * FROM game_rooms
+               ORDER BY room_id DESC LIMIT 1"""
         ).fetchone()
 
         deposits = conn.execute(
@@ -989,9 +1158,9 @@ def manager_overview():
         ).fetchall()
 
         winners = conn.execute(
-            """SELECT gr.result_id,gr.room_id,gr.cartela_no,gr.prize_amount,
-                      gr.created_at,gr.winning_pattern,u.first_name,u.username,
-                      u.phone_number,u.telegram_id
+            """SELECT gr.result_id,gr.room_id,gr.cartela_no,
+                      gr.prize_amount,gr.created_at,gr.winning_pattern,
+                      u.first_name,u.username,u.phone_number,u.telegram_id
                FROM game_results gr
                JOIN users u ON u.user_id=gr.user_id
                ORDER BY gr.created_at DESC LIMIT 200"""
@@ -1023,15 +1192,18 @@ def manager_overview():
         ).fetchone()["n"]
 
         verified_deposits = conn.execute(
-            "SELECT COUNT(*) AS n FROM provisional_deposits WHERE status='VERIFIED'"
+            """SELECT COUNT(*) AS n FROM provisional_deposits
+               WHERE status='VERIFIED'"""
         ).fetchone()["n"]
 
         provisional_deposits = conn.execute(
-            "SELECT COUNT(*) AS n FROM provisional_deposits WHERE status='PROVISIONAL'"
+            """SELECT COUNT(*) AS n FROM provisional_deposits
+               WHERE status='PROVISIONAL'"""
         ).fetchone()["n"]
 
         rejected_deposits = conn.execute(
-            "SELECT COUNT(*) AS n FROM provisional_deposits WHERE status='REJECTED'"
+            """SELECT COUNT(*) AS n FROM provisional_deposits
+               WHERE status='REJECTED'"""
         ).fetchone()["n"]
 
         room_count = conn.execute(
@@ -1047,7 +1219,8 @@ def manager_overview():
         ).fetchone()["n"]
 
         ledger_totals = conn.execute(
-            """SELECT txn_type,COUNT(*) AS n,COALESCE(SUM(amount),0) AS total
+            """SELECT txn_type,COUNT(*) AS n,
+                      COALESCE(SUM(amount),0) AS total
                FROM ledger_transactions
                GROUP BY txn_type ORDER BY txn_type"""
         ).fetchall()
@@ -1115,8 +1288,15 @@ def manager_players():
         return denied
 
     try:
-        limit = min(max(int(request.args.get("limit", 200)), 1), 500)
-        offset = max(int(request.args.get("offset", 0)), 0)
+        limit = min(
+            max(int(request.args.get("limit", 200)), 1),
+            500
+        )
+
+        offset = max(
+            int(request.args.get("offset", 0)),
+            0
+        )
 
     except (TypeError, ValueError):
         return jsonify(
@@ -1133,9 +1313,9 @@ def manager_players():
             """SELECT u.user_id,u.telegram_id,u.first_name,u.username,
                       u.phone_number,u.created_at,
                       COALESCE(
-                        (SELECT SUM(amount)
-                         FROM ledger_transactions l
-                         WHERE l.user_id=u.user_id),0
+                          (SELECT SUM(amount)
+                           FROM ledger_transactions l
+                           WHERE l.user_id=u.user_id),0
                       ) AS balance,
                       (SELECT COUNT(*) FROM cartelas c
                        WHERE c.user_id=u.user_id) AS cartela_count,
@@ -1146,7 +1326,7 @@ def manager_players():
                FROM users u
                ORDER BY u.created_at DESC
                LIMIT ? OFFSET ?""",
-            (limit, offset),
+            (limit, offset)
         ).fetchall()
 
     return jsonify(
@@ -1154,7 +1334,7 @@ def manager_players():
         total=total,
         limit=limit,
         offset=offset,
-        players=[dict(r) for r in rows]
+        players=[dict(row) for row in rows]
     )
 
 
@@ -1170,8 +1350,15 @@ def manager_transactions():
         return denied
 
     try:
-        limit = min(max(int(request.args.get("limit", 500)), 1), 1000)
-        offset = max(int(request.args.get("offset", 0)), 0)
+        limit = min(
+            max(int(request.args.get("limit", 500)), 1),
+            1000
+        )
+
+        offset = max(
+            int(request.args.get("offset", 0)),
+            0
+        )
 
     except (TypeError, ValueError):
         return jsonify(
@@ -1185,12 +1372,13 @@ def manager_transactions():
         ).fetchone()["n"]
 
         rows = conn.execute(
-            """SELECT l.*,u.first_name,u.username,u.phone_number,u.telegram_id
+            """SELECT l.*,u.first_name,u.username,
+                      u.phone_number,u.telegram_id
                FROM ledger_transactions l
                JOIN users u ON u.user_id=l.user_id
                ORDER BY l.created_at DESC
                LIMIT ? OFFSET ?""",
-            (limit, offset),
+            (limit, offset)
         ).fetchall()
 
     return jsonify(
@@ -1198,7 +1386,7 @@ def manager_transactions():
         total=total,
         limit=limit,
         offset=offset,
-        transactions=[dict(r) for r in rows]
+        transactions=[dict(row) for row in rows]
     )
 
 
@@ -1214,7 +1402,10 @@ def manager_rooms():
         return denied
 
     try:
-        limit = min(max(int(request.args.get("limit", 100)), 1), 500)
+        limit = min(
+            max(int(request.args.get("limit", 100)), 1),
+            500
+        )
 
     except (TypeError, ValueError):
         return jsonify(
@@ -1234,12 +1425,12 @@ def manager_rooms():
                FROM game_rooms r
                ORDER BY r.room_id DESC
                LIMIT ?""",
-            (limit,),
+            (limit,)
         ).fetchall()
 
     return jsonify(
         success=True,
-        rooms=[dict(r) for r in rows]
+        rooms=[dict(row) for row in rows]
     )
 
 
@@ -1265,16 +1456,34 @@ def manager_system():
             )
 
             latest = conn.execute(
-                "SELECT room_id,status FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+                """SELECT room_id,status FROM game_rooms
+                   ORDER BY room_id DESC LIMIT 1"""
             ).fetchone()
 
             counts = {
-                "players": conn.execute("SELECT COUNT(*) FROM users").fetchone()[0],
-                "deposits": conn.execute("SELECT COUNT(*) FROM provisional_deposits").fetchone()[0],
-                "transactions": conn.execute("SELECT COUNT(*) FROM ledger_transactions").fetchone()[0],
-                "cartelas": conn.execute("SELECT COUNT(*) FROM cartelas").fetchone()[0],
-                "rooms": conn.execute("SELECT COUNT(*) FROM game_rooms").fetchone()[0],
-                "winners": conn.execute("SELECT COUNT(*) FROM game_results").fetchone()[0],
+                "players": conn.execute(
+                    "SELECT COUNT(*) FROM users"
+                ).fetchone()[0],
+
+                "deposits": conn.execute(
+                    "SELECT COUNT(*) FROM provisional_deposits"
+                ).fetchone()[0],
+
+                "transactions": conn.execute(
+                    "SELECT COUNT(*) FROM ledger_transactions"
+                ).fetchone()[0],
+
+                "cartelas": conn.execute(
+                    "SELECT COUNT(*) FROM cartelas"
+                ).fetchone()[0],
+
+                "rooms": conn.execute(
+                    "SELECT COUNT(*) FROM game_rooms"
+                ).fetchone()[0],
+
+                "winners": conn.execute(
+                    "SELECT COUNT(*) FROM game_results"
+                ).fetchone()[0],
             }
 
         return jsonify(
@@ -1315,7 +1524,8 @@ def manager_verify_deposit(deposit_id):
 
     with db_transaction() as conn:
         deposit = conn.execute(
-            "SELECT * FROM provisional_deposits WHERE deposit_id=?",
+            """SELECT * FROM provisional_deposits
+               WHERE deposit_id=?""",
             (deposit_id,)
         ).fetchone()
 
@@ -1336,8 +1546,8 @@ def manager_verify_deposit(deposit_id):
                SET status='VERIFIED',
                    admin_note='Payment independently confirmed',
                    reviewed_at=CURRENT_TIMESTAMP
-               WHERE deposit_id=?""",
-            (deposit_id,),
+               WHERE deposit_id=? AND status='PROVISIONAL'""",
+            (deposit_id,)
         )
 
     return jsonify(
@@ -1355,7 +1565,8 @@ def manager_reject_deposit(deposit_id):
 
     with db_transaction() as conn:
         deposit = conn.execute(
-            "SELECT * FROM provisional_deposits WHERE deposit_id=?",
+            """SELECT * FROM provisional_deposits
+               WHERE deposit_id=?""",
             (deposit_id,)
         ).fetchone()
 
@@ -1371,6 +1582,9 @@ def manager_reject_deposit(deposit_id):
                 error="Deposit has already been reviewed."
             ), 409
 
+        # Reverse the complete provisional credit.
+        # If some credit has already been spent, the player's
+        # balance can become negative until the balance is repaid.
         add_ledger_entry(
             conn,
             deposit["user_id"],
@@ -1384,12 +1598,18 @@ def manager_reject_deposit(deposit_id):
                SET status='REJECTED',
                    admin_note='Payment could not be verified',
                    reviewed_at=CURRENT_TIMESTAMP
-               WHERE deposit_id=?""",
-            (deposit_id,),
+               WHERE deposit_id=? AND status='PROVISIONAL'""",
+            (deposit_id,)
+        )
+
+        new_balance = balance_for(
+            conn,
+            deposit["user_id"]
         )
 
     return jsonify(
         success=True,
+        balance=new_balance,
         message="Deposit rejected and provisional credit reversed."
     )
 
@@ -1403,9 +1623,9 @@ def manager_winners():
 
     with db_read() as conn:
         rows = conn.execute(
-            """SELECT gr.room_id,gr.cartela_no,gr.prize_amount,gr.created_at,
-                      gr.winning_pattern,u.first_name,u.username,
-                      u.phone_number,u.telegram_id
+            """SELECT gr.room_id,gr.cartela_no,gr.prize_amount,
+                      gr.created_at,gr.winning_pattern,
+                      u.first_name,u.username,u.phone_number,u.telegram_id
                FROM game_results gr
                JOIN users u ON u.user_id=gr.user_id
                ORDER BY gr.created_at DESC"""
@@ -1442,12 +1662,15 @@ def game_state():
     with db_read() as conn:
         active = conn.execute(
             """SELECT * FROM game_rooms
-               WHERE status IN ('OPEN','REGISTRATION','PREPARATION','PLAYING')
+               WHERE status IN (
+                   'OPEN','REGISTRATION','PREPARATION','PLAYING'
+               )
                ORDER BY room_id DESC LIMIT 1"""
         ).fetchone()
 
         latest = active or conn.execute(
-            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+            """SELECT * FROM game_rooms
+               ORDER BY room_id DESC LIMIT 1"""
         ).fetchone()
 
         if not latest:
@@ -1460,7 +1683,9 @@ def game_state():
                 selections=[],
                 called_numbers=[],
                 winners=[],
-                available_cartelas=list(range(1, MAX_CARTELAS + 1)),
+                available_cartelas=list(
+                    range(1, MAX_CARTELAS + 1)
+                ),
             )
 
         rid = latest["room_id"]
@@ -1472,7 +1697,7 @@ def game_state():
                JOIN users u ON u.user_id=c.user_id
                WHERE c.room_id=?
                ORDER BY c.cartela_no""",
-            (rid,),
+            (rid,)
         ).fetchall()
 
         calls = conn.execute(
@@ -1480,28 +1705,29 @@ def game_state():
                FROM called_numbers
                WHERE room_id=?
                ORDER BY call_id""",
-            (rid,),
+            (rid,)
         ).fetchall()
 
+        # Public winner information intentionally excludes prize amounts.
         winners = conn.execute(
-            """SELECT gr.room_id,gr.cartela_no,gr.prize_amount,gr.created_at,
+            """SELECT gr.room_id,gr.cartela_no,gr.created_at,
                       u.first_name,u.username,u.telegram_id
                FROM game_results gr
                JOIN users u ON u.user_id=gr.user_id
                ORDER BY gr.created_at DESC LIMIT 10"""
         ).fetchall()
 
-        balance = balance_for(
-            conn,
-            user["user_id"]
-        ) if user else 0
+        balance = (
+            balance_for(conn, user["user_id"])
+            if user else 0
+        )
 
         own = conn.execute(
             """SELECT cartela_no,numbers_json
                FROM cartelas
                WHERE room_id=? AND user_id=?
                ORDER BY cartela_id DESC LIMIT 1""",
-            (rid, user["user_id"]),
+            (rid, user["user_id"])
         ).fetchone() if user else None
 
         taken = {
@@ -1532,7 +1758,10 @@ def game_state():
             int(latest["selection_ends_at"]) - now
         )
 
-    elif game_status == "PREPARING" and latest["preparation_ends_at"]:
+    elif (
+        game_status == "PREPARING"
+        and latest["preparation_ends_at"]
+    ):
         remaining = max(
             0,
             int(latest["preparation_ends_at"]) - now
@@ -1572,24 +1801,32 @@ def game_state():
             "room_id": row["room_id"],
             "winner_name": row["first_name"] or "Player",
             "cartela_no": row["cartela_no"],
-            "prize_amount": row["prize_amount"],
             "created_at": row["created_at"],
         }
         for row in winners
     ]
+
+    # Hide internal winner identifiers and prize details from public state.
+    public_room = dict(latest)
+    public_room.pop("prize_amount", None)
+    public_room.pop("winner_user_id", None)
+    public_room.pop("winner_cartela", None)
 
     return jsonify(
         success=True,
         status="success",
         game_status=game_status,
         room_id=rid,
-        room=dict(latest),
+        room=public_room,
         remaining_seconds=remaining,
         time_remaining=remaining,
         selections=selection_data,
         selected_cartelas=selection_data,
         taken_cartelas=sorted(taken),
-        called_numbers=[row["number"] for row in calls],
+        called_numbers=[
+            row["number"]
+            for row in calls
+        ],
         winners=winner_data,
         balance=balance,
         cartela={
@@ -1601,8 +1838,12 @@ def game_state():
             "cartela_no": own["cartela_no"],
             "numbers": json.loads(own["numbers_json"]),
         } if own else None,
-        can_play=bool(user and balance >= MIN_PLAY_BALANCE),
-        insufficient_balance=bool(user and balance < MIN_PLAY_BALANCE),
+        can_play=bool(
+            user and balance >= MIN_PLAY_BALANCE
+        ),
+        insufficient_balance=bool(
+            user and balance < MIN_PLAY_BALANCE
+        ),
         max_cartela_no=MAX_CARTELAS,
         available_cartelas=[
             n for n in range(1, MAX_CARTELAS + 1)
@@ -1610,11 +1851,18 @@ def game_state():
         ],
         winner_display_seconds=(
             WINNER_SECONDS
-            if game_status == "COMPLETED" and latest["winner_user_id"]
+            if (
+                game_status == "COMPLETED"
+                and latest["winner_user_id"]
+            )
             else 0
         ),
     )
 
+
+# ============================================================
+# AVAILABLE CARTELAS
+# ============================================================
 
 @app.get("/api/cartelas/available")
 def available_cartelas():
@@ -1636,7 +1884,8 @@ def available_cartelas():
         taken = {
             row["cartela_no"]
             for row in conn.execute(
-                "SELECT cartela_no FROM cartelas WHERE room_id=?",
+                """SELECT cartela_no FROM cartelas
+                   WHERE room_id=?""",
                 (room["room_id"],)
             ).fetchall()
         }
@@ -1729,7 +1978,7 @@ def select_cartela():
         already_selected = conn.execute(
             """SELECT cartela_no FROM cartelas
                WHERE room_id=? AND user_id=? LIMIT 1""",
-            (room["room_id"], user["user_id"]),
+            (room["room_id"], user["user_id"])
         ).fetchone()
 
         if already_selected:
@@ -1754,7 +2003,7 @@ def select_cartela():
                     cartela_no,
                     user["user_id"],
                     json.dumps(matrix)
-                ),
+                )
             )
 
         except sqlite3.IntegrityError:
@@ -1768,7 +2017,12 @@ def select_cartela():
             user["user_id"],
             -CARTELA_STAKE,
             "CARTELA_STAKE",
-            f"room_{room['room_id']}_cartela_{cartela_no}",
+            f"room_{room['room_id']}_cartela_{cartela_no}"
+        )
+
+        new_balance = balance_for(
+            conn,
+            user["user_id"]
         )
 
     return jsonify(
@@ -1779,7 +2033,8 @@ def select_cartela():
         cartela_number=cartela_no,
         numbers=matrix,
         room_id=room["room_id"],
-        balance=balance_for_after_selection(user["user_id"]),
+        balance=new_balance,
+        can_play=new_balance >= MIN_PLAY_BALANCE,
         selection_color="green",
     )
 
@@ -1812,7 +2067,7 @@ def claim_bingo():
             """SELECT * FROM cartelas
                WHERE room_id=? AND user_id=?
                ORDER BY cartela_id DESC LIMIT 1""",
-            (room["room_id"], user["user_id"]),
+            (room["room_id"], user["user_id"])
         ).fetchone()
 
         if not card:
@@ -1826,7 +2081,8 @@ def claim_bingo():
         called = {
             row["number"]
             for row in conn.execute(
-                "SELECT number FROM called_numbers WHERE room_id=?",
+                """SELECT number FROM called_numbers
+                   WHERE room_id=?""",
                 (room["room_id"],)
             ).fetchall()
         }
@@ -1844,7 +2100,8 @@ def claim_bingo():
             ), 400
 
         player_count = conn.execute(
-            "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+            """SELECT COUNT(*) AS n FROM cartelas
+               WHERE room_id=?""",
             (room["room_id"],)
         ).fetchone()["n"]
 
@@ -1866,7 +2123,7 @@ def claim_bingo():
                 card["cartela_no"],
                 prize_amount,
                 room["room_id"]
-            ),
+            )
         ).rowcount
 
         if changed != 1:
@@ -1877,7 +2134,8 @@ def claim_bingo():
 
         conn.execute(
             """INSERT INTO game_results(
-                   room_id,user_id,cartela_no,winning_pattern,prize_amount
+                   room_id,user_id,cartela_no,
+                   winning_pattern,prize_amount
                ) VALUES(?,?,?,?,?)""",
             (
                 room["room_id"],
@@ -1885,7 +2143,7 @@ def claim_bingo():
                 card["cartela_no"],
                 ",".join(patterns),
                 prize_amount
-            ),
+            )
         )
 
     return jsonify(
@@ -1896,7 +2154,6 @@ def claim_bingo():
         winner=user["first_name"] or "Player",
         cartela_no=card["cartela_no"],
         winning_patterns=patterns,
-        prize_amount=prize_amount,
         celebration_seconds=WINNER_SECONDS,
     )
 
@@ -1909,8 +2166,8 @@ def claim_bingo():
 def game_history():
     with db_read() as conn:
         rows = conn.execute(
-            """SELECT gr.room_id,gr.cartela_no,gr.winning_pattern,
-                      gr.prize_amount,gr.created_at,u.first_name
+            """SELECT gr.room_id,gr.cartela_no,
+                      gr.winning_pattern,gr.created_at,u.first_name
                FROM game_results gr
                JOIN users u ON u.user_id=gr.user_id
                ORDER BY gr.created_at DESC LIMIT 100"""
@@ -1922,7 +2179,6 @@ def game_history():
             "session": row["room_id"],
             "winner_name": row["first_name"] or "Player",
             "cartela_no": row["cartela_no"],
-            "prize_amount": row["prize_amount"],
             "created_at": row["created_at"],
             "date": row["created_at"],
             "winning_pattern": row["winning_pattern"],
@@ -1939,7 +2195,7 @@ def game_history():
 
 
 # ============================================================
-# ERRORS AND STARTUP
+# ERROR HANDLERS
 # ============================================================
 
 @app.errorhandler(413)
@@ -1971,7 +2227,10 @@ def internal_error(error):
     ), 500
 
 
-# Backward-compatible manager API aliases.
+# ============================================================
+# BACKWARD-COMPATIBLE MANAGER API ALIASES
+# ============================================================
+
 @app.get("/api/admin/dashboard")
 def admin_dashboard_alias():
     denied = manager_guard()
@@ -2023,6 +2282,10 @@ def admin_review_deposit_alias():
         error="Action must be APPROVE or REJECT."
     ), 400
 
+
+# ============================================================
+# STARTUP
+# ============================================================
 
 init_db()
 
