@@ -169,6 +169,30 @@ font-size:13px;
 line-height:1.55;
 }
 
+.copyable-phone{
+display:inline-block;
+margin:6px 0 8px;
+padding:6px 10px;
+background:#111a30;
+border:1px dashed var(--gold);
+border-radius:7px;
+color:var(--gold);
+font-size:16px;
+font-weight:900;
+letter-spacing:1px;
+user-select:all;
+-webkit-user-select:all;
+cursor:pointer;
+}
+
+.copy-feedback{
+display:block;
+margin-top:6px;
+color:var(--green);
+font-size:12px;
+font-weight:700;
+}
+
 .good{
 border-left:4px solid var(--green);
 }
@@ -828,11 +852,13 @@ No winners yet. | አሸናፊ የለም።
 
 <b>TeleBirr | ቴሌብር</b><br>
 
-<span id="telebirrNumber">0913706670</span><br>
+<span id="telebirrNumber" class="copyable-phone" title="Tap to copy | ለመቅዳት ይንኩ">0913706670</span><br>
 
 <button type="button" id="copyTelebirrBtn" class="secondary">
 Copy number | ቁጥሩን ቅዳ
 </button>
+
+<span id="copyFeedback" class="copy-feedback hidden"></span>
 
 </div>
 
@@ -1109,6 +1135,7 @@ tg.expand();
 
 const API='';
 const BOT='https://t.me/guderbingo_bot';
+const TELEBIRR_NUMBER='0913706670';
 const MIN_STAKE=10;
 
 const $=id=>document.getElementById(id);
@@ -1159,7 +1186,7 @@ alert(msg);
 }
 
 function safe(v){
-return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+return String(v??'').replace(/[&<>"']/g,c=>({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
 }
 
 function setActiveNavTab(name){
@@ -1228,14 +1255,55 @@ prompt('Copy bot link',BOT);
 }catch(e){}
 }
 
+function showCopyStatus(msg){
+const fb=$('copyFeedback');
+if(fb){
+fb.textContent=msg;
+fb.classList.remove('hidden');
+}
+}
+
+function fallbackCopy(s){
+try{
+const ta=document.createElement('textarea');
+ta.value=s;
+ta.setAttribute('readonly','');
+ta.style.position='fixed';
+ta.style.left='-9999px';
+document.body.appendChild(ta);
+ta.select();
+const ok=document.execCommand('copy');
+document.body.removeChild(ta);
+return ok;
+}catch(e){
+return false;
+}
+}
+
 function copyText(s){
+const val=String(s??TELEBIRR_NUMBER);
 try{
 if(navigator.clipboard?.writeText){
-navigator.clipboard.writeText(s).then(()=>notify('Copied | ተቀድቷል')).catch(()=>prompt('Copy | ቅዳ',s));
+navigator.clipboard.writeText(val).then(()=>{
+showCopyStatus('Copied '+val+' | '+val+' ተቀድቷል');
+notify('Copied | ተቀድቷል');
+}).catch(()=>{
+if(fallbackCopy(val)){
+showCopyStatus('Copied '+val+' | '+val+' ተቀድቷል');
+notify('Copied | ተቀድቷል');
 }else{
-prompt('Copy | ቅዳ',s);
+prompt('Copy | ቅዳ',val);
 }
-}catch(e){}
+});
+}else if(fallbackCopy(val)){
+showCopyStatus('Copied '+val+' | '+val+' ተቀድቷል');
+notify('Copied | ተቀድቷል');
+}else{
+prompt('Copy | ቅዳ',val);
+}
+}catch(e){
+prompt('Copy | ቅዳ',val);
+}
 }
 
 function unlockAudio(){
@@ -1652,7 +1720,8 @@ const bindings=[
 ['startPlayButton',()=>startGameFromSelection()],
 ['testSoundButton',()=>testAmharicSound()],
 ['claimButton',()=>claimBingo()],
-['copyTelebirrBtn',()=>copyText('0913706670')],
+['telebirrNumber',()=>copyText(TELEBIRR_NUMBER)],
+['copyTelebirrBtn',()=>copyText(TELEBIRR_NUMBER)],
 ['openBotDepositBtn',()=>openBotDeposit()],
 ['refreshWalletBtn',()=>refreshWallet()],
 ['walletDepositBtn',()=>showPage('deposit')],
