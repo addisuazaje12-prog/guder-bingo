@@ -788,8 +788,8 @@ Open Telegram Bot | ቴሌግራም ቦትን ክፈት
 </button>
 
 <div class="small">
-Receipt acceptance adds provisional wallet credit. You can play immediately after successful submission; manager review happens later.
-| ደረሰኙ ሲቀበል ጊዜያዊ ሂሳብ ይጨመራል። ከተሳካ በኋላ ወዲያውኑ መጫወት ይችላሉ፤ አስተዳዳሪው በኋላ ይመረምረዋል።
+Receipt submission credits your wallet immediately so you can play right away.
+| ደረሰኙ እንደተላከ ወዲያውኑ ሂሳብዎ ይጨመራል፤ ወዲያውኑ መጫወት ይችላሉ።
 </div>
 
 </section>
@@ -924,7 +924,7 @@ Game status | የጨዋታ ሁኔታ
 </table>
 </div>
 
-<h3>Deposits awaiting review | ማረጋገጫ የሚጠብቁ ክፍያዎች</h3>
+<h3>Deposits history | የገቢ ደረሰኞች</h3>
 
 <div id="mDepositList" class="status">
 No deposits
@@ -1056,6 +1056,7 @@ tg.expand();
 
 const API='';
 const BOT='https://t.me/guderbingo_bot';
+const MIN_STAKE=10;
 
 const $=id=>document.getElementById(id);
 
@@ -1076,7 +1077,6 @@ let cartelaSubmitting=false;
 let walletRefreshBusy=false;
 let walletRefreshQueued=false;
 let gameRefreshBusy=false;
-let returnRefreshTimer=null;
 
 /* =========================================================
    API
@@ -1090,6 +1090,10 @@ const h={
 
 if(tg?.initData){
 h['X-Telegram-Init-Data']=tg.initData;
+}
+
+if(managerPin){
+h['X-Manager-PIN']=managerPin;
 }
 
 return h;
@@ -1136,11 +1140,11 @@ alert(msg);
 function safe(v){
 
 return String(v??'').replace(/[&<>"']/g,c=>({
-'&':'&amp;',
-'<':'&lt;',
-'>':'&gt;',
-'"':'&quot;',
-"'":'&#39;'
+'&':'&',
+'<':'<',
+'>':'>',
+'"':'"',
+"'":'''
 }[c]));
 
 }
@@ -1164,12 +1168,10 @@ if(!pages.includes(name)){
 return;
 }
 
-/* Hide the welcome screen when a section is opened. */
 if(name!=='home'){
 $('welcomePanel').classList.add('hidden');
 }
 
-/* Change pages without replacing or rebuilding the navigation. */
 pages.forEach(x=>{
 const page=$(x);
 if(page){
@@ -1413,14 +1415,6 @@ notify(
    WALLET
 ========================================================= */
 
-/*
-Queued refresh:
-If a wallet refresh is already running when the player
-returns from Telegram after submitting a receipt, another
-refresh is queued. This avoids missing the latest balance.
-The existing /api/wallet endpoint is unchanged.
-*/
-
 async function refreshWallet(){
 
 if(walletRefreshBusy){
@@ -1477,16 +1471,19 @@ walletRefreshBusy=false;
 
 function updateLowBalanceDisplay(){
 
-if(
-walletBalance<10&&
-game.game_status==='OPEN'
-){
+const hasEnough=walletBalance>=MIN_STAKE;
+
+if(!hasEnough&&game.game_status==='OPEN'){
 
 $('lowBalance').classList.remove('hidden');
 
 }else{
 
 $('lowBalance').classList.add('hidden');
+if(hasEnough){
+$('selectionMessage').textContent=
+'Select a cartela (1–800) to play. | ለመጫወት ካርቴላ (1–800) ይምረጡ።';
+}
 
 }
 
@@ -1852,6 +1849,10 @@ const d=await api('/api/game/state');
 
 game=d;
 
+if(typeof d.balance==='number'){
+walletBalance=Number(d.balance);
+}
+
 const phase=d.game_status||'WAITING';
 
 $('phase').textContent=phase;
@@ -1940,7 +1941,10 @@ return;
 
 }
 
-if(walletBalance<10){
+/* Always check fresh wallet balance before showing insufficient balance */
+await refreshWallet();
+
+if(walletBalance<MIN_STAKE){
 
 $('lowBalance').classList.remove('hidden');
 
@@ -1950,6 +1954,8 @@ $('selectionMessage').textContent=
 return;
 
 }
+
+$('lowBalance').classList.add('hidden');
 
 if(!confirm(
 'Select cartela '+n+'? | ካርቴላ '+n+' ይምረጡ?'
@@ -1980,6 +1986,8 @@ room_id:game.room_id
 })
 
 });
+
+$('lowBalance').classList.add('hidden');
 
 $('selectionMessage').textContent=
 d.message||
@@ -2148,539 +2156,92 @@ e.message
 }
 
 /* =========================================================
-   MANAGER TABLE HELPERS
-========================================================= */
-
-function addCell(tr,value){
-
-const td=document.createElement('td');
-
-td.textContent=value??'';
-
-tr.append(td);
-
-}
-
-function renderManagerPlayers(rows){
-
-const body=$('mPlayersTable');
-
-body.innerHTML='';
-
-if(!rows?.length){
-
-body.innerHTML=
-'<tr><td colspan="4">No players found | ተጫዋች አልተገኘም</td></tr>';
-
-return;
-
-}
-
-rows.forEach(p=>{
-
-const tr=document.createElement('tr');
-
-addCell(tr,p.telegram_id||p.user_id||p.id);
-
-addCell(tr,p.first_name||p.username||'Player');
-
-addCell(tr,p.phone_number||p.phone||'Not provided');
-
-addCell(tr,money(p.balance)+' ETB');
-
-body.append(tr);
-
-});
-
-}
-
-function renderManagerDeposits(rows){
-
-const el=$('mDepositList');
-
-el.innerHTML='';
-
-if(!rows?.length){
-
-el.textContent=
-'No deposits recorded. | ምንም ገቢ አልተመዘገበም።';
-
-return;
-
-}
-
-rows.forEach(x=>{
-
-const box=document.createElement('div');
-
-box.className='list-item';
-
-const info=document.createElement('div');
-
-info.textContent=
-'#'+(x.deposit_id||x.id)+
-' • '+(x.first_name||x.username||x.telegram_id)+
-' • '+money(x.amount)+' ETB'+
-' • Ref: '+(x.payer_reference||'')+
-' • '+x.status+
-' • '+(x.created_at||'');
-
-box.append(info);
-
-if(
-
-String(x.status).toUpperCase()==='PROVISIONAL'||
-String(x.status).toUpperCase()==='PENDING'
-
-){
-
-const row=document.createElement('div');
-
-row.className='row';
-
-const yes=document.createElement('button');
-
-yes.textContent='Verify | አረጋግጥ';
-
-yes.onclick=()=>reviewDeposit(
-x.deposit_id||x.id,
-'verify'
-);
-
-const no=document.createElement('button');
-
-no.className='danger';
-
-no.textContent='Reject | አትቀበል';
-
-no.onclick=()=>reviewDeposit(
-x.deposit_id||x.id,
-'reject'
-);
-
-row.append(yes,no);
-
-box.append(row);
-
-}
-
-el.append(box);
-
-});
-
-}
-
-function renderManagerWinners(rows){
-
-const body=$('mWinnerTable');
-
-body.innerHTML='';
-
-if(!rows?.length){
-
-body.innerHTML=
-'<tr><td colspan="7">No winners recorded | አሸናፊ አልተመዘገበም</td></tr>';
-
-return;
-
-}
-
-rows.forEach((w,i)=>{
-
-const tr=document.createElement('tr');
-
-addCell(tr,w.row_no||i+1);
-
-addCell(tr,w.winner_name||w.first_name||w.username||'Player');
-
-addCell(tr,w.phone_number||w.phone||'Not provided');
-
-addCell(tr,w.session||w.room_id);
-
-addCell(tr,w.cartela_no);
-
-addCell(tr,money(w.prize_amount)+' ETB');
-
-addCell(tr,w.date||w.created_at);
-
-body.append(tr);
-
-});
-
-}
-
-function renderTransactions(rows){
-
-const body=$('mTransactions');
-
-body.innerHTML='';
-
-if(!rows?.length){
-
-body.innerHTML=
-'<tr><td colspan="6">No transactions | የሂሳብ እንቅስቃሴ የለም</td></tr>';
-
-return;
-
-}
-
-rows.forEach(t=>{
-
-const tr=document.createElement('tr');
-
-addCell(tr,t.txn_id||t.id);
-
-addCell(tr,t.first_name||t.username||t.telegram_id);
-
-addCell(tr,t.txn_type||t.type);
-
-addCell(tr,money(t.amount)+' ETB');
-
-addCell(tr,t.reference_id||t.reference);
-
-addCell(tr,t.created_at);
-
-body.append(tr);
-
-});
-
-}
-
-function renderManagerRooms(rows){
-
-const body=$('mRoomsTable');
-
-body.innerHTML='';
-
-if(!rows?.length){
-
-body.innerHTML=
-'<tr><td colspan="5">No game rooms found | የጨዋታ ዙር አልተገኘም</td></tr>';
-
-return;
-
-}
-
-rows.forEach(r=>{
-
-const tr=document.createElement('tr');
-
-addCell(tr,r.room_id||r.id);
-
-addCell(tr,r.status||r.game_status);
-
-addCell(tr,r.selection_count??r.total_selections??'');
-
-addCell(tr,r.called_count??r.called_numbers_count??'');
-
-addCell(tr,r.created_at||r.started_at||r.phase_start_time||'');
-
-body.append(tr);
-
-});
-
-}
-
-function renderManagerLiveGame(d){
-
-const el=$('mLiveGame');
-
-el.innerHTML='';
-
-const top=document.createElement('div');
-
-top.textContent=
-'Session: '+(d.room_id??'--')+
-' • Phase: '+(d.game_status||'--')+
-' • Time: '+(d.remaining_seconds??0)+' sec';
-
-el.append(top);
-
-const calls=document.createElement('div');
-
-calls.className='list-item';
-
-calls.textContent=
-'Called numbers | የተጠሩ ቁጥሮች: '+
-((d.called_numbers||[]).join(', ')||'None');
-
-el.append(calls);
-
-const title=document.createElement('b');
-
-title.textContent=
-'Selected cartelas | የተመረጡ ካርቴላዎች';
-
-el.append(title);
-
-const selections=d.selections||[];
-
-if(!selections.length){
-
-const empty=document.createElement('div');
-
-empty.className='list-item';
-
-empty.textContent=
-'No players have selected a cartela yet. | እስካሁን ማንም ካርቴላ አልመረጠም።';
-
-el.append(empty);
-
-}else{
-
-selections.forEach(x=>{
-
-const item=document.createElement('div');
-
-item.className='list-item';
-
-item.textContent=
-'Cartela #'+x.cartela_no+
-' • '+(x.first_name||x.username||'Player');
-
-el.append(item);
-
-});
-
-}
-
-}
-
-function renderSystem(d){
-
-const el=$('mSystem');
-
-el.innerHTML='';
-
-if(!d){
-
-el.textContent='System information unavailable.';
-
-return;
-
-}
-
-function line(label,value){
-
-const p=document.createElement('div');
-
-p.className='list-item';
-
-p.textContent=
-label+': '+(value??'Not reported');
-
-el.append(p);
-
-}
-
-line('Database',d.database||d.db_path||d.db_status);
-
-line('Environment',d.environment||d.app_env);
-
-line('Bot configured',d.bot_configured);
-
-line('Bot API secret configured',d.bot_api_secret_configured);
-
-line('Manager PIN configured',d.manager_pin_configured);
-
-line('Payment phone',d.telebirr_number||d.payment_phone);
-
-line('Deposit mode',d.deposit_mode||d.provisional_deposits);
-
-line('Payout method',d.payout_method||'Manual payout');
-
-line('Health',d.health||d.status||'Available');
-
-}
-
-/* =========================================================
-   MANAGER LOGIN AND DATA
+   MANAGER PANEL
 ========================================================= */
 
 async function managerLogin(){
 
-managerPin=$('managerPin').value.trim();
+const pin=($('managerPin').value||'').trim();
 
-if(!managerPin){
+if(!pin){
 
-notify(
-'Enter manager PIN | የአስተዳዳሪ ፒን ያስገቡ'
-);
-
+$('managerMessage').className='status bad';
+$('managerMessage').textContent='Enter Manager PIN | የአስተዳዳሪ ፒን ያስገቡ';
+$('managerMessage').classList.remove('hidden');
 return;
 
 }
 
+managerPin=pin;
+
 await loadManager();
+
+}
+
+function managerLogout(){
+
+managerPin='';
+$('managerPin').value='';
+$('managerData').classList.add('hidden');
+$('managerLogin').classList.remove('hidden');
+$('managerMessage').classList.add('hidden');
 
 }
 
 async function loadManager(){
 
 if(managerRefreshBusy)return;
-
 managerRefreshBusy=true;
 
 try{
 
-const pinHeader={
-'X-Manager-PIN':managerPin
-};
-
-const results=await Promise.allSettled([
-
-api('/api/manager/overview',{
-headers:pinHeader
-}),
-
-api('/api/manager/players?limit=200&offset=0',{
-headers:pinHeader
-}),
-
-api('/api/manager/transactions?limit=500&offset=0',{
-headers:pinHeader
-}),
-
-api('/api/manager/rooms?limit=100',{
-headers:pinHeader
-}),
-
-api('/api/manager/system',{
-headers:pinHeader
-}),
-
-api('/api/game/state')
-
-]);
-
-const overview=
-results[0].status==='fulfilled'?
-results[0].value:null;
-
-if(!overview){
-
-throw new Error(
-results[0].reason?.message||
-'Manager authentication failed'
-);
-
-}
+const d=await api('/api/manager/overview');
 
 $('managerLogin').classList.add('hidden');
-
 $('managerData').classList.remove('hidden');
-
 $('managerMessage').classList.add('hidden');
 
-$('mPlayers').textContent=
-overview.players??0;
+const st=d.stats||{};
+$('mPlayers').textContent=st.players??0;
+$('mDeposits').textContent=st.deposits??0;
+$('mWinners').textContent=st.winners??0;
+$('mTotalDeposits').textContent=money(st.total_deposits)+' ETB';
+$('mTotalBalance').textContent=money(st.total_balance)+' ETB';
 
-$('mDeposits').textContent=
-overview.deposit_count??0;
-
-$('mWinners').textContent=
-overview.winner_count??
-(overview.winners?.length||0);
-
-$('mTotalDeposits').textContent=
-money(overview.total_deposits)+' ETB';
-
-$('mTotalBalance').textContent=
-money(overview.total_balance)+' ETB';
-
-$('mRoom').textContent=
-'Current game session | የአሁኑ ዙር: '+
-(overview.current_room??'--')+
-' • Status | ሁኔታ: '+
-(overview.game_status||'--');
-
-renderManagerDeposits(overview.deposits||[]);
-
-renderManagerWinners(overview.winners||[]);
-
-if(results[1].status==='fulfilled'){
-
-const p=results[1].value;
-
-renderManagerPlayers(
-p.players||p.results||[]
-);
-
-}else{
-
-$('mPlayersTable').innerHTML=
-'<tr><td colspan="4">Players data unavailable: '+
-safe(results[1].reason?.message)+
-'</td></tr>';
-
-}
-
-if(results[2].status==='fulfilled'){
-
-const t=results[2].value;
-
-renderTransactions(
-t.transactions||t.results||[]
-);
-
-}else{
-
-$('mTransactions').innerHTML=
-'<tr><td colspan="6">Transaction data unavailable</td></tr>';
-
-}
-
-if(results[3].status==='fulfilled'){
-
-const r=results[3].value;
-
-renderManagerRooms(
-r.rooms||r.results||[]
-);
-
-}else{
-
-$('mRoomsTable').innerHTML=
-'<tr><td colspan="5">Room data unavailable</td></tr>';
-
-}
-
-if(results[4].status==='fulfilled'){
-
-const s=results[4].value;
-
-renderSystem(s.system||s);
-
-}else{
-
-$('mSystem').textContent=
-'System data unavailable: '+
-results[4].reason?.message;
-
-}
-
-if(results[5].status==='fulfilled'){
-
-renderManagerLiveGame(results[5].value);
-
-}else{
+$('mRoom').textContent=d.room
+? 'Room #'+d.room.room_id+' • Status: '+d.room.status
+: 'No active room';
 
 $('mLiveGame').textContent=
-'Live game data unavailable.';
+'Current phase: '+(game.game_status||'--')+' • Called numbers: '+((game.called_numbers||[]).length);
 
-}
+$('mPlayersTable').innerHTML=(d.players||[]).map(p=>
+'<tr><td>'+safe(p.telegram_id)+'</td><td>'+safe(p.first_name||p.username||'')+'</td><td>'+safe(p.phone_number||'')+'</td><td>'+money(p.balance)+' ETB</td></tr>'
+).join('')||'<tr><td colspan="4">No players</td></tr>';
+
+$('mDepositList').innerHTML=(d.deposits||[]).map(dep=>
+'<div class="list-item">#'+safe(dep.deposit_id)+' • '+safe(dep.first_name||dep.telegram_id)+' • '+money(dep.amount)+' ETB • Ref: '+safe(dep.payer_reference)+' • '+safe(dep.status)+'</div>'
+).join('')||'No deposits';
+
+$('mWinnerTable').innerHTML=(d.winners||[]).map((w,idx)=>
+'<tr><td>'+(idx+1)+'</td><td>'+safe(w.winner_name)+'</td><td>'+safe(w.phone_number||'')+'</td><td>#'+safe(w.room_id)+'</td><td>#'+safe(w.cartela_no)+'</td><td>'+money(w.prize_amount)+' ETB</td><td>'+safe(w.created_at||'')+'</td></tr>'
+).join('')||'<tr><td colspan="7">No winners yet</td></tr>';
+
+$('mRoomsTable').innerHTML=(d.rooms||[]).map(rm=>
+'<tr><td>#'+safe(rm.room_id)+'</td><td>'+safe(rm.status)+'</td><td>'+safe(rm.selections)+'</td><td>'+safe(rm.called_count)+'</td><td>'+safe(rm.created_at||'')+'</td></tr>'
+).join('')||'<tr><td colspan="5">No rooms</td></tr>';
+
+$('mTransactions').innerHTML=(d.transactions||[]).map(t=>
+'<tr><td>'+safe(t.txn_id)+'</td><td>'+safe(t.first_name||t.telegram_id)+'</td><td>'+safe(t.txn_type)+'</td><td>'+money(t.amount)+' ETB</td><td>'+safe(t.reference_id)+'</td><td>'+safe(t.created_at||'')+'</td></tr>'
+).join('')||'<tr><td colspan="6">No transactions</td></tr>';
+
+$('mSystem').textContent=JSON.stringify(d.system||{});
 
 }catch(e){
 
-$('managerData').classList.add('hidden');
-
-$('managerLogin').classList.remove('hidden');
-
+$('managerMessage').className='status bad';
+$('managerMessage').textContent=e.message;
 $('managerMessage').classList.remove('hidden');
-
-$('managerMessage').textContent=
-'Manager authentication/dashboard failed | የአስተዳዳሪ መግቢያ አልተሳካም: '+
-e.message;
 
 }finally{
 
@@ -2691,95 +2252,15 @@ managerRefreshBusy=false;
 }
 
 /* =========================================================
-   DEPOSIT REVIEW
+   BOOT & POLLING
 ========================================================= */
 
-async function reviewDeposit(id,action){
+if(tg?.initDataUnsafe?.user){
 
-if(!confirm(
+const u=tg.initDataUnsafe.user;
 
-(action==='verify'?'Verify':'Reject')+
-' deposit #'+id+'?'
-
-)){
-
-return;
-
-}
-
-try{
-
-await api(
-'/api/manager/deposit/'+id+'/'+action,
-{
-
-method:'POST',
-
-headers:{
-'X-Manager-PIN':managerPin
-},
-
-body:JSON.stringify({})
-
-}
-);
-
-notify(
-'Deposit action completed | የክፍያ ውሳኔው ተፈጽሟል'
-);
-
-await loadManager();
-
-await refreshWallet();
-
-}catch(e){
-
-notify(
-'Deposit action failed | የክፍያ ውሳኔው አልተሳካም: '+
-e.message
-);
-
-}
-
-}
-
-function managerLogout(){
-
-managerPin='';
-
-$('managerPin').value='';
-
-$('managerData').classList.add('hidden');
-
-$('managerLogin').classList.remove('hidden');
-
-$('managerMessage').classList.add('hidden');
-
-}
-
-/* =========================================================
-   RETURN FROM TELEGRAM
-========================================================= */
-
-/*
-Refresh wallet and game when the Mini App becomes active again.
-A short debounce prevents visibilitychange, focus and pageshow
-from launching several overlapping refresh operations.
-*/
-
-function refreshAfterReturn(){
-
-if(returnRefreshTimer){
-clearTimeout(returnRefreshTimer);
-}
-
-returnRefreshTimer=setTimeout(()=>{
-
-refreshWallet();
-
-refreshGame();
-
-},250);
+$('playerName').textContent=
+(u.first_name||u.username||'Player')+' | ተጫዋች';
 
 }
 
@@ -2787,7 +2268,8 @@ document.addEventListener('visibilitychange',()=>{
 
 if(!document.hidden){
 
-refreshAfterReturn();
+refreshWallet();
+refreshGame();
 
 }
 
@@ -2795,88 +2277,24 @@ refreshAfterReturn();
 
 window.addEventListener('focus',()=>{
 
-refreshAfterReturn();
-
-});
-
-window.addEventListener('pageshow',()=>{
-
-refreshAfterReturn();
-
-});
-
-/* =========================================================
-   INITIALIZATION
-========================================================= */
-
-const user=tg?.initDataUnsafe?.user;
-
-if(user){
-
-$('playerName').textContent=
-'Welcome, '+(user.first_name||'Player')+
-' | እንኳን ደህና መጡ';
-
-}
-
 refreshWallet();
-
 refreshGame();
 
-/* =========================================================
-   AUTOMATIC REFRESH
-========================================================= */
+});
+
+refreshWallet();
+refreshGame();
 
 setInterval(()=>{
 
+if(!document.hidden){
+
 refreshGame();
-
-if(!$('wallet').classList.contains('hidden')){
-
 refreshWallet();
 
 }
 
-if(
-
-!$('manager').classList.contains('hidden')&&
-managerPin&&
-!$('managerData').classList.contains('hidden')
-
-){
-
-loadManager();
-
-}
-
-},7000);
-
-/* =========================================================
-   NAVIGATION SAFETY
-========================================================= */
-
-document.querySelectorAll('.nav button').forEach(button=>{
-
-button.addEventListener('touchstart',()=>{
-
-button.style.opacity='0.75';
-
-},{passive:true});
-
-button.addEventListener('touchend',()=>{
-
-button.style.opacity='1';
-
-},{passive:true});
-
-button.addEventListener('touchcancel',()=>{
-
-button.style.opacity='1';
-
-},{passive:true});
-
-});
-
+},3000);
 </script>
 
 </body>
