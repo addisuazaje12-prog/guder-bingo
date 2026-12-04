@@ -262,25 +262,80 @@ font-weight:900;
 padding:10px;
 }
 
+/* Tall playing cartela styling */
+#myCard.playing-cartela{
+min-height:360px;
+display:flex;
+flex-direction:column;
+justify-content:space-between;
+padding:14px 12px;
+background:#26314e;
+border:2px solid var(--line);
+border-radius:12px;
+}
+
+.playing-card-title{
+display:flex;
+align-items:center;
+justify-content:center;
+gap:8px;
+text-align:center;
+font-size:18px;
+font-weight:900;
+margin-bottom:10px;
+color:white;
+}
+
+.bingo-red{
+color:#e64b4b;
+font-weight:1000;
+letter-spacing:2px;
+}
+
+.card-letters{
+display:grid;
+grid-template-columns:repeat(5,1fr);
+gap:6px;
+margin-top:6px;
+}
+
+.card-letters div{
+background:#ffb900;
+color:#182033;
+text-align:center;
+font-weight:900;
+padding:8px 2px;
+border-radius:6px;
+font-size:13px;
+}
+
 .card{
 display:grid;
 grid-template-columns:repeat(5,1fr);
-gap:4px;
-margin-top:8px;
+gap:6px;
+margin-top:6px;
+flex:1;
 }
 
 .card div{
 background:white;
 color:#222;
 text-align:center;
-padding:8px 2px;
-border-radius:5px;
-font-size:12px;
+padding:16px 2px;
+min-height:54px;
+display:flex;
+align-items:center;
+justify-content:center;
+border-radius:7px;
+font-size:15px;
+font-weight:800;
 }
 
 .card .free{
 background:#ffb900;
 color:#172033;
+font-size:12px;
+font-weight:900;
 }
 
 .card .hit{
@@ -558,6 +613,16 @@ font-size:10px;
 padding:10px 2px;
 }
 
+#myCard.playing-cartela{
+min-height:390px;
+}
+
+.card div{
+padding:16px 2px;
+min-height:56px;
+font-size:15px;
+}
+
 }
 </style>
 </head>
@@ -730,7 +795,7 @@ Waiting for first number | በመጠበቅ ላይ
 
 <h3>YOUR CARTELA | የእርስዎ ካርቴላ</h3>
 
-<div id="myCard" class="status">
+<div id="myCard" class="status playing-cartela">
 No cartela selected yet. | ካርቴላ አልመረጡም።
 </div>
 
@@ -1140,11 +1205,11 @@ alert(msg);
 function safe(v){
 
 return String(v??'').replace(/[&<>"']/g,c=>({
-'&':'&amp;',
-'<':'&lt;',
-'>':'&gt;',
-'"':'&quot;',
-"'":'&#39;'
+'&':'&',
+'<':'<',
+'>':'>',
+'"':'"',
+"'":'''
 }[c]));
 
 }
@@ -1677,6 +1742,16 @@ $('lastCall').textContent=
 
 function makeCardElement(numbers,calls=[]){
 
+const wrapper=document.createElement('div');
+
+const headerRow=document.createElement('div');
+headerRow.className='card-letters';
+['B','I','N','G','O'].forEach(ch=>{
+const h=document.createElement('div');
+h.textContent=ch;
+headerRow.appendChild(h);
+});
+
 const grid=document.createElement('div');
 
 grid.className='card';
@@ -1709,7 +1784,9 @@ grid.appendChild(cell);
 
 });
 
-return grid;
+wrapper.append(headerRow,grid);
+
+return wrapper;
 
 }
 
@@ -1735,10 +1812,17 @@ return;
 
 selectedCartela=Number(card.cartela_no);
 
-const title=document.createElement('b');
+const title=document.createElement('div');
+title.className='playing-card-title';
 
-title.textContent=
-'Cartela | ካርቴላ #'+selectedCartela;
+const bingoSpan=document.createElement('span');
+bingoSpan.className='bingo-red';
+bingoSpan.textContent='BINGO';
+
+const cardLabel=document.createElement('span');
+cardLabel.textContent='• Cartela #'+selectedCartela;
+
+title.append(bingoSpan,cardLabel);
 
 el.append(
 title,
