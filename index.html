@@ -414,7 +414,8 @@ pointer-events:auto;
 touch-action:manipulation;
 }
 
-.nav button:active{
+.nav button:active,
+.nav button.active-tab{
 background:#59416d;
 }
 
@@ -675,25 +676,25 @@ WALLET BALANCE | የኪስ ቦርሳ ሂሳብ
 <strong id="balance">0.00 ETB</strong>
 </div>
 
-<nav class="nav">
+<nav class="nav" id="bottomNav">
 
-<button type="button" id="navGameBtn">
+<button type="button" id="navGameBtn" data-page="play">
 🎮 Game | ጨዋታ
 </button>
 
-<button type="button" id="navHistoryBtn">
+<button type="button" id="navHistoryBtn" data-page="history">
 🏆 History | ታሪክ
 </button>
 
-<button type="button" id="navInviteBtn">
+<button type="button" id="navInviteBtn" data-action="invite">
 👥 Invite | ጋብዝ
 </button>
 
-<button type="button" id="navWalletBtn">
+<button type="button" id="navWalletBtn" data-page="wallet">
 💳 Wallet | ሂሳብ
 </button>
 
-<button type="button" id="navManagerBtn">
+<button type="button" id="navManagerBtn" data-page="manager">
 ⚙ Director | ዳይሬክተር
 </button>
 
@@ -1230,6 +1231,13 @@ return String(v??'').replace(/[&<>"']/g,c=>({
    PAGE NAVIGATION
 ========================================================= */
 
+function setActiveNavTab(name){
+document.querySelectorAll('.nav button').forEach(btn=>{
+const targetPage=btn.getAttribute('data-page');
+btn.classList.toggle('active-tab',Boolean(targetPage)&&targetPage===name);
+});
+}
+
 function showPage(name){
 
 try{
@@ -1258,6 +1266,8 @@ if(page){
 page.classList.toggle('hidden',x!==name);
 }
 });
+
+setActiveNavTab(name);
 
 if(name==='play'){
 
@@ -2428,7 +2438,12 @@ managerRefreshBusy=false;
    BUTTON BINDINGS, BOOT & POLLING
 ========================================================= */
 
+let buttonsBound=false;
+
 function bindButtons(){
+if(buttonsBound)return;
+buttonsBound=true;
+
 const bindings=[
 ['welcomeStartBtn',()=>startGameFromHome()],
 ['navGameBtn',()=>{unlockAudio();startGameFromHome();}],
@@ -2454,13 +2469,18 @@ const bindings=[
 bindings.forEach(([id,fn])=>{
 const el=$(id);
 if(el){
-el.addEventListener('click',e=>{
+const handler=e=>{
 e.preventDefault();
+e.stopPropagation();
 fn(e);
-});
+};
+el.addEventListener('click',handler,{passive:false});
 }
 });
 }
+
+function initApp(){
+bindButtons();
 
 if(tg?.initDataUnsafe?.user&&$('playerName')){
 
@@ -2471,7 +2491,15 @@ $('playerName').textContent=
 
 }
 
-bindButtons();
+refreshWallet();
+refreshGame();
+}
+
+if(document.readyState==='loading'){
+document.addEventListener('DOMContentLoaded',initApp);
+}else{
+initApp();
+}
 
 document.addEventListener('visibilitychange',()=>{
 
@@ -2490,9 +2518,6 @@ refreshWallet();
 refreshGame();
 
 });
-
-refreshWallet();
-refreshGame();
 
 setInterval(()=>{
 
