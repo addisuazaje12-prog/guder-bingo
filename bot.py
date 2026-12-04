@@ -27,7 +27,7 @@ from telegram.ext import (
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 APP_URL = os.getenv(
     "APP_URL",
-    "https://guder-bingo.ethiodeploy.app"
+    "https://web-production-65e06d25.up.railway.app"
 ).strip().rstrip("/")
 
 BACKEND_URL = os.getenv("BACKEND_URL", APP_URL).strip().rstrip("/")
@@ -114,8 +114,8 @@ async def start(
         "💳 ካርቴላ ለመምረጥ ወደ ሂሳብዎ ገንዘብ ያስገቡ።\n\n"
         "👀 You can watch the live game without a balance.\n"
         "👀 ቀሪ ሂሳብ ሳይኖርዎትም የቀጥታ ጨዋታውን ማየት ይችላሉ።\n\n"
-        "🎮 You can play as long as your available balance covers the stake.\n"
-        "🎮 ቀሪ ሂሳብዎ የካርቴላ ዋጋን እስከሚሸፍን ድረስ መጫወት ይችላሉ።"
+        "🎮 You can play immediately after your deposit is credited.\n"
+        "🎮 ገንዘቡ እንደገባ ወዲያውኑ መጫወት ይችላሉ።"
     )
 
     await update.effective_message.reply_text(
@@ -158,10 +158,10 @@ async def deposit_instructions(
         "1. በቴሌብር ገንዘብ ያስተላልፉ።\n\n"
         "2. Send the complete payment receipt here as a text message.\n"
         "2. የክፍያ ደረሰኙን ሙሉ መረጃ በጽሑፍ ይላኩ።\n\n"
-        "3. Your deposit will be credited provisionally after successful submission.\n"
-        "3. ደረሰኙን በተሳካ ሁኔታ ካስገቡ በኋላ ገንዘቡ ለጊዜው ወደ ሂሳብዎ ይገባል።\n\n"
-        "4. You can play immediately. Manager verification happens later.\n"
-        "4. ወዲያውኑ መጫወት ይችላሉ። የአስተዳዳሪ ማረጋገጫ በኋላ ይከናወናል።\n\n"
+        "3. Your deposit is credited immediately upon submission (no manager wait).\n"
+        "3. ደረሰኙን ሲልኩ ገንዘቡ ወዲያውኑ ወደ ሂሳብዎ ይገባል (የአስተዳዳሪ መጠበቅ የለም)።\n\n"
+        "4. Open the game and select your cartela right away.\n"
+        "4. ጨዋታውን ከፍተው ወዲያውኑ ካርቴላ ይምረጡ።\n\n"
         "Send your receipt text now.\n"
         "አሁን የደረሰኝዎን ጽሑፍ ይላኩ።\n\n"
         "Use /cancel to cancel.\n"
@@ -250,32 +250,23 @@ async def receive_receipt(
             data = {}
 
         if response.status_code == 200 and data.get("success"):
-            status = str(data.get("status", "")).upper()
+            context.user_data["waiting_for_receipt"] = False
 
-            if status == "PROVISIONAL":
-                context.user_data["waiting_for_receipt"] = False
-
-                amount = data.get("amount", 0)
-                balance = data.get("balance", 0)
-                reference = data.get("reference", "")
-
-                await update.effective_message.reply_text(
-                    "✅ DEPOSIT SUBMITTED SUCCESSFULLY!\n"
-                    "✅ የገንዘብ ማስገባት ተሳክቷል!\n\n"
-                    f"💰 Deposited: ETB {amount}\n"
-                    f"💰 የገባው ገንዘብ: {amount} ብር\n\n"
-                    f"💳 Available Balance: ETB {balance}\n"
-                    f"💳 ያለው ቀሪ ሂሳብ: {balance} ብር\n\n"
-                    f"🔖 Reference: {reference}\n\n"
-                    "🎮 You can now open Guder Bingo and play immediately.\n"
-                    "🎮 አሁን ጉደር ቢንጎን ከፍተው ወዲያውኑ መጫወት ይችላሉ።",
-                    reply_markup=main_keyboard()
-                )
-                return
+            amount = data.get("amount", 0)
+            balance = data.get("balance", 0)
+            reference = data.get("reference", "")
 
             await update.effective_message.reply_text(
-                "Your receipt was received, but the server returned an unexpected status. Please contact support before submitting it again.\n"
-                "ደረሰኙ ደርሷል፤ ግን ከሰርቨሩ ያልተጠበቀ ሁኔታ ተመልሷል። እንደገና ከመላክዎ በፊት ድጋፍን ያነጋግሩ።"
+                "✅ DEPOSIT CREDITED IMMEDIATELY!\n"
+                "✅ ገንዘቡ ወዲያውኑ ወደ ሂሳብዎ ገብቷል!\n\n"
+                f"💰 Deposited: ETB {amount}\n"
+                f"💰 የገባው ገንዘብ: {amount} ብር\n\n"
+                f"💳 Available Balance: ETB {balance}\n"
+                f"💳 ያለው ቀሪ ሂሳብ: {balance} ብር\n\n"
+                f"🔖 Reference: {reference}\n\n"
+                "🎮 You can now open Guder Bingo, select a cartela, and play immediately.\n"
+                "🎮 አሁን ጉደር ቢንጎን ከፍተው ካርቴላ ይምረጡና ወዲያውኑ ይጫወቱ።",
+                reply_markup=main_keyboard()
             )
             return
 
@@ -364,8 +355,8 @@ async def button_handler(
             "1. በቴሌብር ገንዘብ ያስገቡ።\n\n"
             "2. Submit your receipt in this bot.\n"
             "2. ደረሰኙን በዚህ ቦት ይላኩ።\n\n"
-            "3. Your provisional balance is credited after successful submission.\n"
-            "3. ደረሰኙ በተሳካ ሁኔታ ከተላከ በኋላ ገንዘቡ ለጊዜው ወደ ሂሳብዎ ይገባል።\n\n"
+            "3. Your balance is credited immediately upon submission.\n"
+            "3. ደረሰኙ እንደተላከ ሂሳብዎ ወዲያውኑ ይጨመራል።\n\n"
             "4. Select a cartela when your balance covers the stake.\n"
             "4. ቀሪ ሂሳብዎ የካርቴላ ዋጋን ሲሸፍን ካርቴላ ይምረጡ።\n\n"
             "5. Play and watch the live game.\n"
