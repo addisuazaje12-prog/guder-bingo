@@ -92,6 +92,15 @@ align-items:center;
 .welcome h2{
 font-size:27px;
 color:#ffb900;
+margin:0 0 10px;
+}
+
+.welcome-greeting{
+color:#16b86a;
+font-size:18px;
+font-weight:800;
+margin:6px 0 14px;
+line-height:1.6;
 }
 
 .welcome-am{
@@ -641,16 +650,16 @@ font-size:15px;
 
 <h2>Guder Bingo | ጉደር ቢንጎ</h2>
 
-<div class="welcome-am">
-<p>እንኳን ወደ ጉደር ቢንጎ በሰላም መጡ!</p>
+<p class="welcome-greeting">እንኳን ወደ ጉደር ቢንጎ በሰላም መጡ!</p>
 
+<div class="welcome-am">
 <p>
 ጨዋታ ለመጀመር በቴሌግራም ቦቱ የሜሴጅ መጻፊያ ላይ /start ይጻፉ።
 Deposit የሚለውን በመንካት ገንዘብ ያስገቡ።
 </p>
 </div>
 
-<button type="button" class="full" onclick="startGameFromHome()">
+<button type="button" id="welcomeStartBtn" class="full">
 ▶ Start Game | ጨዋታ ጀምር
 </button>
 
@@ -663,28 +672,28 @@ Everyone can watch the live game. A wallet balance is required only to select a 
 
 <div class="balance">
 WALLET BALANCE | የኪስ ቦርሳ ሂሳብ
-<strong id="balance">-- ETB</strong>
+<strong id="balance">0.00 ETB</strong>
 </div>
 
 <nav class="nav">
 
-<button type="button" onclick="unlockAudio();startGameFromHome()">
+<button type="button" id="navGameBtn">
 🎮 Game | ጨዋታ
 </button>
 
-<button type="button" onclick="showPage('history')">
+<button type="button" id="navHistoryBtn">
 🏆 History | ታሪክ
 </button>
 
-<button type="button" onclick="inviteFriends()">
+<button type="button" id="navInviteBtn">
 👥 Invite | ጋብዝ
 </button>
 
-<button type="button" onclick="showPage('wallet')">
+<button type="button" id="navWalletBtn">
 💳 Wallet | ሂሳብ
 </button>
 
-<button type="button" onclick="showPage('manager')">
+<button type="button" id="navManagerBtn">
 ⚙ Director | ዳይሬክተር
 </button>
 
@@ -692,7 +701,7 @@ WALLET BALANCE | የኪስ ቦርሳ ሂሳብ
 
 <section id="home" class="panel">
 <h2>Guder Bingo | ጉደር ቢንጎ</h2>
-<button type="button" class="full" onclick="showPage('deposit')">
+<button type="button" id="homeDepositBtn" class="full">
 Deposit | ገንዘብ አስገባ
 </button>
 </section>
@@ -741,7 +750,7 @@ Grey: taken | ግራጫ፦ የተያዘ
 Insufficient balance. Please deposit at least 10 ETB to select a cartela.
 | በቂ ሂሳብ የለዎትም። ቢያንስ 10 ብር ያስገቡ።
 
-<button type="button" class="secondary" onclick="showPage('deposit')">
+<button type="button" id="lowBalanceDepositBtn" class="secondary">
 Deposit | ገንዘብ አስገባ
 </button>
 
@@ -755,11 +764,11 @@ You can watch without a balance. | ሂሳብ ባይኖርዎትም መመልከ�
 
 <div class="audio-controls">
 
-<button type="button" id="startPlayButton" onclick="startGameFromSelection()">
+<button type="button" id="startPlayButton">
 ▶ Play Game | ጨዋታ ጀምር
 </button>
 
-<button type="button" id="testSoundButton" onclick="testAmharicSound()">
+<button type="button" id="testSoundButton">
 🔊 Test Sound | ድምፅ ይሞክሩ
 </button>
 
@@ -799,7 +808,7 @@ Waiting for first number | በመጠበቅ ላይ
 No cartela selected yet. | ካርቴላ አልመረጡም።
 </div>
 
-<button type="button" id="claimButton" class="full" disabled onclick="claimBingo()">
+<button type="button" id="claimButton" class="full" disabled>
 🏆 BINGO! | ቢንጎ!
 </button>
 
@@ -830,7 +839,7 @@ No winners yet. | አሸናፊ የለም።
 
 <span id="telebirrNumber">0913706670</span><br>
 
-<button type="button" class="secondary" onclick="copyText('0913706670')">
+<button type="button" id="copyTelebirrBtn" class="secondary">
 Copy number | ቁጥሩን ቅዳ
 </button>
 
@@ -848,7 +857,7 @@ Copy number | ቁጥሩን ቅዳ
 3. ቦቱን ከፍተው /start ይላኩ፤ Deposit በመጫን ደረሰኙን ያስገቡ።
 </p>
 
-<button type="button" class="full" onclick="openBotDeposit()">
+<button type="button" id="openBotDepositBtn" class="full">
 Open Telegram Bot | ቴሌግራም ቦትን ክፈት
 </button>
 
@@ -866,14 +875,14 @@ Receipt submission credits your wallet immediately so you can play right away.
 <h2>👛 My Wallet | የእኔ ሂሳብ</h2>
 
 <div id="walletDetails" class="status">
-Loading…
+Available balance | ያለው ሂሳብ: 0.00 ETB
 </div>
 
-<button type="button" class="secondary full" onclick="refreshWallet()">
+<button type="button" id="refreshWalletBtn" class="secondary full">
 Refresh balance | ሂሳቡን አድስ
 </button>
 
-<button type="button" class="full" style="margin-top:8px" onclick="showPage('deposit')">
+<button type="button" id="walletDepositBtn" class="full" style="margin-top:8px">
 Deposit | ገንዘብ አስገባ
 </button>
 
@@ -881,7 +890,7 @@ Deposit | ገንዘብ አስገባ
 
 <input id="playerPhone" type="tel" placeholder="Your phone number | የስልክ ቁጥርዎ">
 
-<button type="button" class="secondary full" onclick="savePhone()">
+<button type="button" id="savePhoneBtn" class="secondary full">
 Save phone | ቁጥሩን አስቀምጥ
 </button>
 
@@ -918,7 +927,7 @@ Manager PIN | የአስተዳዳሪ ፒን
 
 <input id="managerPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter private PIN">
 
-<button type="button" class="full" onclick="managerLogin()">
+<button type="button" id="managerLoginBtn" class="full">
 Unlock Manager Panel | የአስተዳዳሪ ፓነሉን ክፈት
 </button>
 
@@ -1061,11 +1070,11 @@ No deposits
 Loading system information…
 </div>
 
-<button type="button" class="secondary full" style="margin-top:12px" onclick="loadManager()">
+<button type="button" id="managerRefreshBtn" class="secondary full" style="margin-top:12px">
 Refresh all manager data | ሁሉንም የአስተዳዳሪ መረጃ አድስ
 </button>
 
-<button type="button" class="danger full" style="margin-top:8px" onclick="managerLogout()">
+<button type="button" id="managerLogoutBtn" class="danger full" style="margin-top:8px">
 Lock / Logout | ዝጋ / ውጣ
 </button>
 
@@ -1115,8 +1124,10 @@ Next round begins shortly | ቀጣዩ ዙር በቅርቡ ይጀምራል
 const tg=window.Telegram?.WebApp;
 
 if(tg){
+try{
 tg.ready();
 tg.expand();
+}catch(e){}
 }
 
 const API='';
@@ -1140,7 +1151,6 @@ let callAudio=Promise.resolve();
 let managerRefreshBusy=false;
 let cartelaSubmitting=false;
 let walletRefreshBusy=false;
-let walletRefreshQueued=false;
 let gameRefreshBusy=false;
 
 /* =========================================================
@@ -1195,10 +1205,12 @@ return (Number(n)||0).toFixed(2);
 function notify(msg){
 
 if(tg?.showAlert){
+try{
 tg.showAlert(msg);
-}else{
-alert(msg);
+return;
+}catch(e){}
 }
+alert(msg);
 
 }
 
@@ -1314,13 +1326,18 @@ refreshGame();
 
 function openBotDeposit(){
 
+try{
+
 if(tg?.openTelegramLink){
-
 tg.openTelegramLink(BOT);
-
-}else{
+return;
+}
 
 window.open(BOT,'_blank');
+
+}catch(e){
+
+window.location.href=BOT;
 
 }
 
@@ -1346,7 +1363,7 @@ if(tg?.openTelegramLink){
 
 tg.openTelegramLink(share);
 
-}else if(navigator.clipboard){
+}else if(navigator.clipboard?.writeText){
 
 navigator.clipboard.writeText(BOT).then(()=>{
 notify('Bot link copied | የቦት ሊንክ ተቀድቷል');
@@ -1366,6 +1383,8 @@ prompt('Copy bot link',BOT);
 
 function copyText(s){
 
+try{
+
 if(navigator.clipboard?.writeText){
 
 navigator.clipboard.writeText(s).then(()=>{
@@ -1379,6 +1398,8 @@ prompt('Copy | ቅዳ',s);
 prompt('Copy | ቅዳ',s);
 
 }
+
+}catch(e){}
 
 }
 
@@ -1506,20 +1527,10 @@ notify(
 async function refreshWallet(){
 
 if(walletRefreshBusy){
-
-walletRefreshQueued=true;
-
 return;
-
 }
 
 walletRefreshBusy=true;
-
-try{
-
-do{
-
-walletRefreshQueued=false;
 
 try{
 
@@ -1552,10 +1563,6 @@ $('walletDetails').textContent=
 'Wallet unavailable | ሂሳቡ አልተገኘም: '+
 e.message;
 }
-
-}
-
-}while(walletRefreshQueued);
 
 }finally{
 
@@ -2418,8 +2425,42 @@ managerRefreshBusy=false;
 }
 
 /* =========================================================
-   BOOT & POLLING
+   BUTTON BINDINGS, BOOT & POLLING
 ========================================================= */
+
+function bindButtons(){
+const bindings=[
+['welcomeStartBtn',()=>startGameFromHome()],
+['navGameBtn',()=>{unlockAudio();startGameFromHome();}],
+['navHistoryBtn',()=>showPage('history')],
+['navInviteBtn',()=>inviteFriends()],
+['navWalletBtn',()=>showPage('wallet')],
+['navManagerBtn',()=>showPage('manager')],
+['homeDepositBtn',()=>showPage('deposit')],
+['lowBalanceDepositBtn',()=>showPage('deposit')],
+['startPlayButton',()=>startGameFromSelection()],
+['testSoundButton',()=>testAmharicSound()],
+['claimButton',()=>claimBingo()],
+['copyTelebirrBtn',()=>copyText('0913706670')],
+['openBotDepositBtn',()=>openBotDeposit()],
+['refreshWalletBtn',()=>refreshWallet()],
+['walletDepositBtn',()=>showPage('deposit')],
+['savePhoneBtn',()=>savePhone()],
+['managerLoginBtn',()=>managerLogin()],
+['managerRefreshBtn',()=>loadManager()],
+['managerLogoutBtn',()=>managerLogout()],
+];
+
+bindings.forEach(([id,fn])=>{
+const el=$(id);
+if(el){
+el.addEventListener('click',e=>{
+e.preventDefault();
+fn(e);
+});
+}
+});
+}
 
 if(tg?.initDataUnsafe?.user&&$('playerName')){
 
@@ -2429,6 +2470,8 @@ $('playerName').textContent=
 (u.first_name||u.username||'Player')+' | ተጫዋች';
 
 }
+
+bindButtons();
 
 document.addEventListener('visibilitychange',()=>{
 
