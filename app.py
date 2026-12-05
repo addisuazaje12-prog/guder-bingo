@@ -134,6 +134,15 @@ def add_column_if_missing(conn, table, column, definition):
         )
 
 
+def row_get(row, key, default=None):
+    if row is None:
+        return default
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
+
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 
@@ -254,6 +263,12 @@ def init_db():
                    VALUES('OPEN',?)""",
                 (int(time.time()) + SELECTION_SECONDS,)
             )
+
+
+try:
+    init_db()
+except Exception:
+    log.exception("Initial database setup failed")
 
 
 # ============================================================
@@ -425,10 +440,6 @@ def _cell_marked(value, called_set):
 
 
 def winning_patterns(matrix, called):
-    """
-    Checks horizontal rows, vertical columns, and both diagonals
-    against called numbers. Returns descriptive pattern names.
-    """
     if not isinstance(matrix, list) or len(matrix) != 5:
         return []
     if any(not isinstance(row, list) or len(row) != 5 for row in matrix):
@@ -443,21 +454,17 @@ def winning_patterns(matrix, called):
 
     patterns = []
 
-    # Horizontal rows (1..5)
     for r in range(5):
         if all(_cell_marked(matrix[r][c], called_set) for c in range(5)):
             patterns.append(f"horizontal_row_{r + 1}")
 
-    # Vertical columns (1..5)
     for c in range(5):
         if all(_cell_marked(matrix[r][c], called_set) for r in range(5)):
             patterns.append(f"vertical_col_{c + 1}")
 
-    # Main diagonal (top-left to bottom-right)
     if all(_cell_marked(matrix[i][i], called_set) for i in range(5)):
         patterns.append("diagonal_main")
 
-    # Anti-diagonal (top-right to bottom-left)
     if all(_cell_marked(matrix[i][4 - i], called_set) for i in range(5)):
         patterns.append("diagonal_anti")
 
@@ -523,7 +530,7 @@ def game_engine_once():
         status = room["status"]
 
         if status in ("OPEN", "REGISTRATION"):
-            end = room["selection_ends_at"]
+            end = row_get(room, "selection_ends_at")
 
             if not end:
                 conn.execute(
@@ -559,10 +566,8 @@ def game_engine_once():
                     )
 
         elif status == "PREPARATION":
-            if (
-                room["preparation_ends_at"]
-                and now >= int(room["preparation_ends_at"])
-            ):
+            prep_end = row_get(room, "preparation_ends_at")
+            if prep_end and now >= int(prep_end):
                 conn.execute(
                     """UPDATE game_rooms
                        SET status='PLAYING'
@@ -1197,11 +1202,11 @@ def _recent_winners(conn, limit=15):
             "session": r["room_id"],
             "winner_name": name,
             "winner": name,
-            "phone_number": r["phone_number"] or "",
+            "phone_number": row_get(r, "phone_number") or "",
             "cartela_no": r["cartela_no"],
             "cartela": r["cartela_no"],
             "winning_pattern": r["winning_pattern"],
-            "prize_amount": round(float(r["prize_amount"] or 0), 2),
+            "prize_amount": round(float(row_get(r, "prize_amount") or 0), 2),
             "date": r["created_at"],
             "created_at": r["created_at"],
         })
@@ -1247,11 +1252,15 @@ def game_state():
         status = room["status"]
 
         remaining = 0
-        if status in ("OPEN", "REGISTRATION") and room["selection_ends_at"]:
-            remaining = max(0, int(room["selection_ends_at"]) - now)
-        elif status == "PREPARATION" and room["preparation_ends_at"]:
-            remaining = max(0, int(room["preparation_ends_at"]) - now)
-        elif status == "COMPLETED" and room["completed_at"]:
+        sel_end = row_get(room, "selection_ends_at")
+        prep_end = row_get(room, "preparation_ends_at")
+        comp_at = row_get(room, "completed_at")
+
+        if status in ("OPEN", "REGISTRATION") and sel_end:
+            remaining = max(0, int(sel_end) - now)
+        elif status == "PREPARATION" and prep_end:
+            remaining = max(0, int(prep_end) - now)
+        elif status == "COMPLETED" and comp_at:
             comp = conn.execute(
                 "SELECT strftime('%s', completed_at) AS t FROM game_rooms WHERE room_id=?",
                 (rid,)
@@ -1302,13 +1311,15 @@ def game_state():
 
         players_count = len({int(r["user_id"]) for r in sel_rows})
         total_pool = round(len(taken_cartelas) * CARTELA_STAKE, 2)
-        prize_amount = round(float(room["prize_amount"] or (total_pool * PRIZE_RATE)), 2)
+        raw_prize = row_get(room, "prize_amount")
+        prize_amount = round(float(raw_prize if raw_prize is not None else (total_pool * PRIZE_RATE)), 2)
 
         winner_name = ""
-        if room["winner_user_id"]:
+        winner_uid = row_get(room, "winner_user_id")
+        if winner_uid:
             w_row = conn.execute(
                 "SELECT first_name, username FROM users WHERE user_id=?",
-                (room["winner_user_id"],)
+                (winner_uid,)
             ).fetchone()
             if w_row:
                 winner_name = (w_row["first_name"] or w_row["username"] or "Player").strip()
@@ -1338,7 +1349,7 @@ def game_state():
                 "room_id": rid,
                 "status": status,
                 "winner_name": winner_name,
-                "winner_cartela": room["winner_cartela"],
+                "winner_cartela": row_get(room, "winner_cartela"),
                 "prize_amount": prize_amount,
             },
         )
@@ -1385,7 +1396,8 @@ def select_cartela():
 
         rid = room["room_id"]
         now = int(time.time())
-        if room["selection_ends_at"] and now >= int(room["selection_ends_at"]):
+        sel_end = row_get(room, "selection_ends_at")
+        if sel_end and now >= int(sel_end):
             return jsonify(
                 success=False,
                 error="Cartela selection time has ended.",
@@ -1479,7 +1491,7 @@ def claim_bingo():
 
         rid = room["room_id"]
 
-        if room["winner_user_id"]:
+        if row_get(room, "winner_user_id"):
             return jsonify(
                 success=False,
                 error="This round already has a winner.",
