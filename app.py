@@ -57,7 +57,7 @@ PREPARATION_SECONDS = 5
 WINNER_SECONDS = 5
 NUMBER_CALL_INTERVAL = 3
 
-PRIZE_RATE = float(os.environ.get("PRIZE_RATE", "1.0"))
+PRIZE_RATE = float(os.environ.get("PRIZE_RATE", "0.5"))
 
 BINGO_RANGES = {
     "B": range(1, 16),
@@ -1311,8 +1311,7 @@ def game_state():
 
         players_count = len({int(r["user_id"]) for r in sel_rows})
         total_pool = round(len(taken_cartelas) * CARTELA_STAKE, 2)
-        raw_prize = row_get(room, "prize_amount")
-        prize_amount = round(float(raw_prize if raw_prize is not None else (total_pool * PRIZE_RATE)), 2)
+        derash_amount = round(float(players_count) * CARTELA_STAKE * PRIZE_RATE, 2)
 
         winner_name = ""
         winner_uid = row_get(room, "winner_user_id")
@@ -1339,8 +1338,8 @@ def game_state():
             players_count=players_count,
             stake=CARTELA_STAKE,
             total_pool=total_pool,
-            derash=prize_amount,
-            prize_amount=prize_amount,
+            derash=derash_amount,
+            prize_amount=derash_amount,
             cartela=my_card,
             selections=selections,
             winners=_recent_winners(conn),
@@ -1350,7 +1349,7 @@ def game_state():
                 "status": status,
                 "winner_name": winner_name,
                 "winner_cartela": row_get(room, "winner_cartela"),
-                "prize_amount": prize_amount,
+                "prize_amount": derash_amount,
             },
         )
 
@@ -1446,11 +1445,11 @@ def select_cartela():
             f"room_{rid}_cartela_{cartela_no}_user_{user['user_id']}"
         )
 
-        total_cartelas = conn.execute(
-            "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+        players_count = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS n FROM cartelas WHERE room_id=?",
             (rid,)
         ).fetchone()["n"]
-        prize = round(float(total_cartelas) * CARTELA_STAKE * PRIZE_RATE, 2)
+        prize = round(float(players_count) * CARTELA_STAKE * PRIZE_RATE, 2)
         conn.execute(
             "UPDATE game_rooms SET prize_amount=? WHERE room_id=?",
             (prize, rid)
@@ -1534,11 +1533,11 @@ def claim_bingo():
                 error_am="ገና የተሟላ አሸናፊ መስመር የለም።"
             ), 400
 
-        total_cartelas = conn.execute(
-            "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+        players_count = conn.execute(
+            "SELECT COUNT(DISTINCT user_id) AS n FROM cartelas WHERE room_id=?",
             (rid,)
         ).fetchone()["n"]
-        prize = round(float(total_cartelas) * CARTELA_STAKE * PRIZE_RATE, 2)
+        prize = round(float(players_count) * CARTELA_STAKE * PRIZE_RATE, 2)
 
         conn.execute(
             """UPDATE game_rooms
@@ -1571,7 +1570,7 @@ def claim_bingo():
         success=True,
         prize_amount=prize,
         patterns=patterns,
-        message=f"BINGO! You won {prize:.2f} ETB! | ቢንጎ! {prize:.2f} ብር አሸንፈዋል!"
+        message="BINGO! You won! | ቢንጎ! አሸንፈዋል!"
     )
 
 
