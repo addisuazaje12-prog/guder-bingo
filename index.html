@@ -86,7 +86,6 @@ font-weight:900;letter-spacing:1px;user-select:all;
 .metric{background:var(--panel2);padding:9px;border-radius:9px;font-size:12px}
 .metric b{display:block;color:var(--gold);font-size:16px;margin-top:4px}
 
-/* Afro-style stats bar above B I N G O calling board */
 .board-stats-bar{
 display:grid;
 grid-template-columns:repeat(5,minmax(0,1fr));
@@ -575,14 +574,13 @@ try{tg.showAlert(msg);return;}catch(e){}
 alert(msg);
 }
 
-/* CORRECTED HTML ESCAPING FUNCTION */
 function safe(v){
 return String(v??'').replace(/[&<>"']/g,c=>({
-'&':'&',
-'<':'<',
-'>':'>',
-'"':'"',
-"'":'''
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
 }[c]));
 }
 
@@ -608,8 +606,8 @@ if(page){page.classList.toggle('hidden',x!==name);}
 setActiveNavTab(name);
 if(name==='play'){
 unlockAudio();
-refreshWallet().catch(()=>{});
 refreshGame().catch(()=>{});
+refreshWallet().catch(()=>{});
 }
 if(name==='wallet'){refreshWallet().catch(()=>{});}
 if(name==='history'){refreshHistory().catch(()=>{});}
@@ -620,8 +618,6 @@ if(name==='manager'&&managerPin){loadManager().catch(()=>{});}
 function startGameFromHome(){
 try{
 unlockAudio();
-const welcome=$('welcomePanel');
-if(welcome){welcome.classList.add('hidden');}
 showPage('play');
 }catch(e){}
 }
@@ -629,8 +625,6 @@ showPage('play');
 function startGameFromSelection(){
 try{
 unlockAudio();
-const welcome=$('welcomePanel');
-if(welcome){welcome.classList.add('hidden');}
 showPage('play');
 refreshGame().catch(()=>{});
 }catch(e){}
@@ -1210,7 +1204,7 @@ managerRefreshBusy=false;
 
 const ACTION_MAP={
 welcomeStartBtn:()=>startGameFromHome(),
-navGameBtn:()=>{unlockAudio();startGameFromHome();},
+navGameBtn:()=>startGameFromHome(),
 navHistoryBtn:()=>showPage('history'),
 navInviteBtn:()=>inviteFriends(),
 navWalletBtn:()=>showPage('wallet'),
@@ -1231,11 +1225,15 @@ managerRefreshBtn:()=>loadManager(),
 managerLogoutBtn:()=>managerLogout()
 };
 
-let buttonsBound=false;
+let delegationBound=false;
 
-function runActionTarget(target){
+function bindButtons(){
+if(delegationBound)return;
+delegationBound=true;
+document.addEventListener('click',e=>{
+const target=e.target.closest('button[id],[data-page],[data-action],#telebirrNumber');
 if(!target)return;
-try{
+if(target.tagName==='BUTTON'){e.preventDefault();}
 if(target.id&&typeof ACTION_MAP[target.id]==='function'){
 ACTION_MAP[target.id]();
 return;
@@ -1247,28 +1245,7 @@ return;
 }
 const page=target.getAttribute('data-page');
 if(page){
-if(page==='play'){unlockAudio();}
 showPage(page);
-}
-}catch(e){}
-}
-
-function bindButtons(){
-if(buttonsBound)return;
-buttonsBound=true;
-Object.entries(ACTION_MAP).forEach(([id,fn])=>{
-const el=$(id);
-if(el){
-el.addEventListener('click',e=>{
-e.preventDefault();
-try{fn(e);}catch(err){}
-});
-}
-});
-document.addEventListener('click',e=>{
-const target=e.target.closest('button[id],[data-page],[data-action],#telebirrNumber');
-if(target){
-runActionTarget(target);
 }
 });
 }
@@ -1279,8 +1256,8 @@ if(tg?.initDataUnsafe?.user&&$('playerName')){
 const u=tg.initDataUnsafe.user;
 $('playerName').textContent=(u.first_name||u.username||'Player')+' | ተጫዋች';
 }
-refreshWallet().catch(()=>{});
 refreshGame().catch(()=>{});
+refreshWallet().catch(()=>{});
 }
 
 if(document.readyState==='loading'){
@@ -1291,14 +1268,14 @@ initApp();
 
 document.addEventListener('visibilitychange',()=>{
 if(!document.hidden){
-refreshWallet().catch(()=>{});
 refreshGame().catch(()=>{});
+refreshWallet().catch(()=>{});
 }
 });
 
 window.addEventListener('focus',()=>{
-refreshWallet().catch(()=>{});
 refreshGame().catch(()=>{});
+refreshWallet().catch(()=>{});
 });
 
 setInterval(()=>{
