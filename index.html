@@ -523,6 +523,7 @@ const API='';
 const BOT='https://t.me/guderbingo_bot';
 const TELEBIRR_NUMBER='0913706670';
 const MIN_STAKE=10;
+const DERASH_RATE=0.5;
 
 const $=id=>document.getElementById(id);
 
@@ -577,11 +578,11 @@ alert(msg);
 /* CORRECTED HTML ESCAPING FUNCTION */
 function safe(v){
 return String(v??'').replace(/[&<>"']/g,c=>({
-'&':'&amp;',
-'<':'&lt;',
-'>':'&gt;',
-'"':'&quot;',
-"'":'&#39;'
+'&':'&',
+'<':'<',
+'>':'>',
+'"':'"',
+"'":'''
 }[c]));
 }
 
@@ -794,9 +795,9 @@ if($('balance')){$('balance').textContent=money(walletBalance)+' ETB';}
 function renderBoardStats(d){
 const roomIdVal=d.game_id??d.room_id??'--';
 const takenCount=Array.isArray(d.taken_cartelas)?d.taken_cartelas.length:0;
-const playersVal=d.players_count??d.players??takenCount??0;
-const stakeVal=d.stake??d.cartela_stake??MIN_STAKE;
-const derashVal=d.derash??d.prize_amount??d.total_pool??(Number(takenCount)*Number(stakeVal));
+const playersVal=Number(d.players_count??d.players??takenCount??0)||0;
+const stakeVal=Number(d.stake??d.cartela_stake??MIN_STAKE)||MIN_STAKE;
+const derashVal=(d.derash!==undefined&&d.derash!==null)?Number(d.derash):(playersVal*stakeVal*DERASH_RATE);
 const calledCount=Array.isArray(d.called_numbers)?d.called_numbers.length:(d.called_count??0);
 
 if($('boardGameId')){$('boardGameId').textContent=String(roomIdVal);}
@@ -958,8 +959,7 @@ return;
 list.forEach(w=>{
 const d=document.createElement('div');
 d.className='list-item';
-const prize=w.prize_amount??w.prize;
-d.textContent=(w.winner_name||w.winner||'Player')+' • Cartela '+(w.cartela_no??w.cartela??'--')+(prize!==undefined?' • '+money(prize)+' ETB':'')+' • '+(w.date||w.created_at||'');
+d.textContent=(w.winner_name||w.winner||'Player')+' • Cartela '+(w.cartela_no??w.cartela??'--')+' • '+(w.date||w.created_at||'');
 el.append(d);
 });
 }
@@ -975,10 +975,9 @@ if($('winnerScreen'))$('winnerScreen').classList.remove('hidden');
 if($('winnerName'))$('winnerName').textContent=winnerName;
 
 const winnerCartela=winner?.cartela_no||winner?.cartela||room.winner_cartela||'--';
-const prizeVal=winner?.prize_amount??winner?.prize??room.prize_amount;
 
 if($('winnerPrize')){
-$('winnerPrize').textContent='Winning cartela | የአሸናፊው ካርቴላ: #'+winnerCartela+(prizeVal!==undefined?' • Prize: '+money(prizeVal)+' ETB':'');
+$('winnerPrize').textContent='Winning cartela | የአሸናፊው ካርቴላ: #'+winnerCartela;
 }
 if($('winnerCard'))$('winnerCard').innerHTML='';
 
