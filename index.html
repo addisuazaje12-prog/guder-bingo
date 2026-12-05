@@ -1762,21 +1762,9 @@ buttonsBound=true;
 Object.entries(ACTION_MAP).forEach(([id,fn])=>{
 const el=$(id);
 if(el){
-const handler=e=>{
-e.preventDefault();
-e.stopPropagation();
+el.addEventListener('click',e=>{
 fn(e);
-};
-el.addEventListener('click',handler,{passive:false});
-}
 });
-document.addEventListener('click',e=>{
-const target=e.target?.closest?.('button[id],span[id="telebirrNumber"]');
-if(!target)return;
-const fn=ACTION_MAP[target.id];
-if(typeof fn==='function'){
-e.preventDefault();
-fn(e);
 }
 });
 }
