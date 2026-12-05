@@ -1,6 +1,7 @@
 import os
 import logging
 import asyncio
+import html
 import requests
 
 from telegram import (
@@ -33,8 +34,8 @@ APP_URL = os.getenv(
 BACKEND_URL = os.getenv("BACKEND_URL", APP_URL).strip().rstrip("/")
 BOT_API_SECRET = os.getenv("BOT_API_SECRET", "").strip()
 
-TELEBIRR_NUMBER = os.getenv("TELEBIRR_NUMBER", "0913706670")
-SUPPORT_NUMBER = os.getenv("SUPPORT_NUMBER", "0913706670")
+TELEBIRR_NUMBER = os.getenv("TELEBIRR_NUMBER", "0913706670").strip()
+SUPPORT_NUMBER = os.getenv("SUPPORT_NUMBER", "0913706670").strip()
 
 REQUEST_TIMEOUT = 30
 
@@ -141,7 +142,7 @@ async def open_app(
 
 
 # ============================================================
-# DEPOSIT INSTRUCTIONS
+# DEPOSIT INSTRUCTIONS (COPYABLE TELEBIRR NUMBER)
 # ============================================================
 
 async def deposit_instructions(
@@ -150,9 +151,11 @@ async def deposit_instructions(
 ):
     context.user_data["waiting_for_receipt"] = True
 
+    safe_num = html.escape(TELEBIRR_NUMBER)
+
     message = (
-        "💳 DEPOSIT | ገንዘብ ማስገባት\n\n"
-        f"📱 TeleBirr Number: {TELEBIRR_NUMBER}\n"
+        "💳 <b>DEPOSIT | ገንዘብ ማስገባት</b>\n\n"
+        f"🟢 <b>TeleBirr Number (Tap to copy):</b> <code>{safe_num}</code>\n"
         "👤 Account Name: Guder Bingo\n\n"
         "1. Transfer money using TeleBirr.\n"
         "1. በቴሌብር ገንዘብ ያስተላልፉ።\n\n"
@@ -168,7 +171,10 @@ async def deposit_instructions(
         "/cancel በመጠቀም ሂደቱን ማቋረጥ ይችላሉ።"
     )
 
-    await update.effective_message.reply_text(message)
+    await update.effective_message.reply_text(
+        message,
+        parse_mode="HTML"
+    )
 
 
 # ============================================================
@@ -359,8 +365,8 @@ async def button_handler(
             "3. ደረሰኙ እንደተላከ ሂሳብዎ ወዲያውኑ ይጨመራል።\n\n"
             "4. Select a cartela when your balance covers the stake.\n"
             "4. ቀሪ ሂሳብዎ የካርቴላ ዋጋን ሲሸፍን ካርቴላ ይምረጡ።\n\n"
-            "5. Play and watch the live game.\n"
-            "5. ይጫወቱ፤ የቀጥታ ጨዋታውንም ይከታተሉ።",
+            "5. Complete a horizontal, vertical, or diagonal line and press BINGO!\n"
+            "5. አግድም፣ አቀባዊ ወይም ሰያፍ መስመር ሲሞላ BINGO ይጫኑ!",
             reply_markup=main_keyboard()
         )
 
