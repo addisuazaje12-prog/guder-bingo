@@ -1171,13 +1171,42 @@ def deposit_status(deposit_id):
         deposit=dict(row),
         balance=balance,
         available_balance=balance,
-        can_play=balance >= MIN_PLAY_BALANCE,
     )
 
 
 # ============================================================
-# GAME STATE, CARTELA SELECTION & BINGO CLAIM
+# GAME STATE, CARTELA SELECTION AND BINGO CLAIM
 # ============================================================
+
+def _recent_winners(conn, limit=15):
+    rows = conn.execute(
+        """SELECT gr.room_id, gr.cartela_no, gr.winning_pattern,
+                  gr.prize_amount, gr.created_at,
+                  u.first_name, u.username, u.phone_number
+           FROM game_results gr
+           JOIN users u ON u.user_id = gr.user_id
+           ORDER BY gr.result_id DESC LIMIT ?""",
+        (limit,)
+    ).fetchall()
+
+    winners = []
+    for r in rows:
+        name = (r["first_name"] or r["username"] or "Player").strip()
+        winners.append({
+            "room_id": r["room_id"],
+            "session": r["room_id"],
+            "winner_name": name,
+            "winner": name,
+            "phone_number": r["phone_number"] or "",
+            "cartela_no": r["cartela_no"],
+            "cartela": r["cartela_no"],
+            "winning_pattern": r["winning_pattern"],
+            "prize_amount": round(float(r["prize_amount"] or 0), 2),
+            "date": r["created_at"],
+            "created_at": r["created_at"],
+        })
+    return winners
+
 
 def _current_room(conn):
     room = conn.execute(
@@ -1185,11 +1214,11 @@ def _current_room(conn):
            WHERE status IN ('OPEN','REGISTRATION','PREPARATION','PLAYING')
            ORDER BY room_id DESC LIMIT 1"""
     ).fetchone()
-    if room:
-        return room
-    return conn.execute(
-        "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
-    ).fetchone()
+    if not room:
+        room = conn.execute(
+            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        ).fetchone()
+    return room
 
 
 @app.get("/api/game/state")
@@ -1199,92 +1228,120 @@ def game_state():
 
     with db_read() as conn:
         room = _current_room(conn)
-        rid = room["room_id"] if room else None
-        status = room["status"] if room else "WAITING"
+        if not room:
+            return jsonify(
+                success=True,
+                room_id=None,
+                game_status="WAITING",
+                remaining_seconds=0,
+                called_numbers=[],
+                taken_cartelas=[],
+                available_cartelas=list(range(1, MAX_CARTELAS + 1)),
+                cartela=None,
+                selections=[],
+                winners=_recent_winners(conn),
+                balance=balance_for(conn, user["user_id"]) if user else 0.0,
+            )
+
+        rid = room["room_id"]
+        status = room["status"]
 
         remaining = 0
-        if room:
-            if status in ("OPEN", "REGISTRATION") and room["selection_ends_at"]:
-                remaining = max(0, int(room["selection_ends_at"]) - now)
-            elif status == "PREPARATION" and room["preparation_ends_at"]:
-                remaining = max(0, int(room["preparation_ends_at"]) - now)
-            elif status == "COMPLETED" and room["completed_at"]:
-                comp = conn.execute(
-                    "SELECT strftime('%s', completed_at) AS t FROM game_rooms WHERE room_id=?",
-                    (rid,)
-                ).fetchone()
-                if comp and comp["t"]:
-                    remaining = max(0, WINNER_SECONDS - (now - int(comp["t"])))
-
-        taken = []
-        selections = []
-        user_cartela = None
-        if rid:
-            rows = conn.execute(
-                """SELECT c.cartela_no, c.user_id, c.numbers_json, u.first_name, u.username
-                   FROM cartelas c
-                   JOIN users u ON u.user_id = c.user_id
-                   WHERE c.room_id=?
-                   ORDER BY c.cartela_no ASC""",
+        if status in ("OPEN", "REGISTRATION") and room["selection_ends_at"]:
+            remaining = max(0, int(room["selection_ends_at"]) - now)
+        elif status == "PREPARATION" and room["preparation_ends_at"]:
+            remaining = max(0, int(room["preparation_ends_at"]) - now)
+        elif status == "COMPLETED" and room["completed_at"]:
+            comp = conn.execute(
+                "SELECT strftime('%s', completed_at) AS t FROM game_rooms WHERE room_id=?",
                 (rid,)
-            ).fetchall()
-            for r in rows:
-                cno = int(r["cartela_no"])
-                taken.append(cno)
-                matrix = json.loads(r["numbers_json"])
-                selections.append({
-                    "cartela_no": cno,
-                    "player_name": r["first_name"] or r["username"] or "Player",
-                    "numbers": matrix,
-                })
-                if user and int(r["user_id"]) == int(user["user_id"]):
-                    user_cartela = {"cartela_no": cno, "numbers": matrix}
-
-        taken_set = set(taken)
-        available = [i for i in range(1, MAX_CARTELAS + 1) if i not in taken_set]
+            ).fetchone()
+            if comp and comp["t"]:
+                remaining = max(0, WINNER_SECONDS - (now - int(comp["t"])))
 
         called_rows = conn.execute(
-            "SELECT number FROM called_numbers WHERE room_id=? ORDER BY call_id ASC",
+            """SELECT number FROM called_numbers
+               WHERE room_id=? ORDER BY call_id ASC""",
             (rid,)
-        ).fetchall() if rid else []
+        ).fetchall()
         called_numbers = [int(r["number"]) for r in called_rows]
 
-        winners_rows = conn.execute(
-            """SELECT gr.room_id, gr.cartela_no, gr.winning_pattern, gr.prize_amount, gr.created_at,
-                      u.first_name, u.username, u.phone_number
-               FROM game_results gr
-               JOIN users u ON u.user_id = gr.user_id
-               ORDER BY gr.result_id DESC LIMIT 20"""
+        sel_rows = conn.execute(
+            """SELECT c.cartela_no, c.user_id, c.numbers_json,
+                      u.first_name, u.username
+               FROM cartelas c
+               JOIN users u ON u.user_id = c.user_id
+               WHERE c.room_id=? ORDER BY c.cartela_no ASC""",
+            (rid,)
         ).fetchall()
-        winners = [
-            {
-                "room_id": r["room_id"],
-                "winner_name": r["first_name"] or r["username"] or "Player",
-                "phone_number": r["phone_number"] or "",
-                "cartela_no": r["cartela_no"],
-                "winning_pattern": r["winning_pattern"],
-                "prize_amount": r["prize_amount"],
-                "created_at": r["created_at"],
-            }
-            for r in winners_rows
+
+        taken_cartelas = [int(r["cartela_no"]) for r in sel_rows]
+        taken_set = set(taken_cartelas)
+        available_cartelas = [
+            i for i in range(1, MAX_CARTELAS + 1) if i not in taken_set
         ]
 
-        bal = balance_for(conn, user["user_id"]) if user else 0.0
+        selections = []
+        my_card = None
+        for r in sel_rows:
+            try:
+                matrix = json.loads(r["numbers_json"])
+            except Exception:
+                matrix = []
+            entry = {
+                "cartela_no": int(r["cartela_no"]),
+                "player_name": (r["first_name"] or r["username"] or "Player").strip(),
+                "numbers": matrix,
+            }
+            selections.append(entry)
+            if user and int(r["user_id"]) == int(user["user_id"]):
+                my_card = {
+                    "cartela_no": int(r["cartela_no"]),
+                    "numbers": matrix,
+                }
 
-    return jsonify(
-        success=True,
-        room_id=rid,
-        game_status=status,
-        remaining_seconds=remaining,
-        taken_cartelas=taken,
-        available_cartelas=available,
-        selections=selections,
-        cartela=user_cartela,
-        called_numbers=called_numbers,
-        winners=winners,
-        balance=bal,
-        room=dict(room) if room else {},
-    )
+        players_count = len({int(r["user_id"]) for r in sel_rows})
+        total_pool = round(len(taken_cartelas) * CARTELA_STAKE, 2)
+        prize_amount = round(float(room["prize_amount"] or (total_pool * PRIZE_RATE)), 2)
+
+        winner_name = ""
+        if room["winner_user_id"]:
+            w_row = conn.execute(
+                "SELECT first_name, username FROM users WHERE user_id=?",
+                (room["winner_user_id"],)
+            ).fetchone()
+            if w_row:
+                winner_name = (w_row["first_name"] or w_row["username"] or "Player").strip()
+
+        balance = balance_for(conn, user["user_id"]) if user else 0.0
+
+        return jsonify(
+            success=True,
+            room_id=rid,
+            game_id=f"{rid}_GUDER",
+            game_status=status,
+            remaining_seconds=remaining,
+            called_numbers=called_numbers,
+            called_count=len(called_numbers),
+            taken_cartelas=taken_cartelas,
+            available_cartelas=available_cartelas,
+            players_count=players_count,
+            stake=CARTELA_STAKE,
+            total_pool=total_pool,
+            derash=prize_amount,
+            prize_amount=prize_amount,
+            cartela=my_card,
+            selections=selections,
+            winners=_recent_winners(conn),
+            balance=balance,
+            room={
+                "room_id": rid,
+                "status": status,
+                "winner_name": winner_name,
+                "winner_cartela": room["winner_cartela"],
+                "prize_amount": prize_amount,
+            },
+        )
 
 
 @app.post("/api/cartela/select")
@@ -1295,30 +1352,44 @@ def select_cartela():
 
     data = request.get_json(silent=True) or {}
     raw_no = data.get("cartela_no", data.get("cartela_number"))
+
     try:
         cartela_no = int(raw_no)
     except (TypeError, ValueError):
-        return jsonify(success=False, error="Invalid cartela number."), 400
+        return jsonify(
+            success=False,
+            error="Invalid cartela number.",
+            error_am="ትክክለኛ የካርቴላ ቁጥር ይምረጡ።"
+        ), 400
 
     if not (1 <= cartela_no <= MAX_CARTELAS):
-        return jsonify(success=False, error="Cartela must be between 1 and 800."), 400
+        return jsonify(
+            success=False,
+            error=f"Cartela number must be between 1 and {MAX_CARTELAS}.",
+            error_am=f"የካርቴላ ቁጥር ከ1 እስከ {MAX_CARTELAS} መሆን አለበት።"
+        ), 400
 
     with db_transaction() as conn:
-        room = _current_room(conn)
-        if not room or room["status"] not in ("OPEN", "REGISTRATION"):
+        room = conn.execute(
+            """SELECT * FROM game_rooms
+               WHERE status IN ('OPEN','REGISTRATION')
+               ORDER BY room_id DESC LIMIT 1"""
+        ).fetchone()
+
+        if not room:
             return jsonify(
                 success=False,
-                error="Cartela selection is closed.",
-                error_am="የካርቴላ ምርጫ ተዘግቷል።"
+                error="Cartela selection is closed for this round.",
+                error_am="ለዚህ ዙር የካርቴላ ምርጫ ተዘግቷል።"
             ), 400
 
         rid = room["room_id"]
-        bal = balance_for(conn, user["user_id"])
-        if bal < CARTELA_STAKE:
+        now = int(time.time())
+        if room["selection_ends_at"] and now >= int(room["selection_ends_at"]):
             return jsonify(
                 success=False,
-                error="Insufficient balance.",
-                error_am="በቂ ሂሳብ የለዎትም። ቢያንስ 10 ብር ያስገቡ።"
+                error="Cartela selection time has ended.",
+                error_am="የካርቴላ መምረጫ ጊዜ አብቅቷል።"
             ), 400
 
         existing_user_card = conn.execute(
@@ -1328,22 +1399,31 @@ def select_cartela():
         if existing_user_card:
             return jsonify(
                 success=False,
-                error="You already selected a cartela for this round.",
-                error_am="ለዚህ ዙር ቀድመው ካርቴላ መርጠዋል።"
+                error="You have already selected a cartela for this round.",
+                error_am="በዚህ ዙር ቀድመው ካርቴላ መርጠዋል።"
+            ), 409
+
+        bal = balance_for(conn, user["user_id"])
+        if bal < CARTELA_STAKE:
+            return jsonify(
+                success=False,
+                error=f"Insufficient balance. At least {CARTELA_STAKE:.2f} ETB required.",
+                error_am=f"በቂ ሂሳብ የለዎትም። ቢያንስ {CARTELA_STAKE:.0f} ብር ያስገቡ።"
             ), 400
 
         matrix = generate_cartela(rid, cartela_no)
+
         try:
             conn.execute(
                 """INSERT INTO cartelas(room_id, cartela_no, user_id, numbers_json)
-                   VALUES(?,?,?,?)""",
+                   VALUES(?, ?, ?, ?)""",
                 (rid, cartela_no, user["user_id"], json.dumps(matrix))
             )
         except sqlite3.IntegrityError:
             return jsonify(
                 success=False,
-                error="Cartela already taken.",
-                error_am="ካርቴላው ተይዟል።"
+                error="This cartela has already been taken.",
+                error_am="ይህ ካርቴላ ተይዟል። ሌላ ይምረጡ።"
             ), 409
 
         add_ledger_entry(
@@ -1351,16 +1431,26 @@ def select_cartela():
             user["user_id"],
             -CARTELA_STAKE,
             "CARTELA_STAKE",
-            f"room_{rid}_card_{cartela_no}_user_{user['user_id']}"
+            f"room_{rid}_cartela_{cartela_no}_user_{user['user_id']}"
         )
+
+        total_cartelas = conn.execute(
+            "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+            (rid,)
+        ).fetchone()["n"]
+        prize = round(float(total_cartelas) * CARTELA_STAKE * PRIZE_RATE, 2)
+        conn.execute(
+            "UPDATE game_rooms SET prize_amount=? WHERE room_id=?",
+            (prize, rid)
+        )
+
         new_bal = balance_for(conn, user["user_id"])
 
     return jsonify(
         success=True,
         cartela_no=cartela_no,
         balance=new_bal,
-        message=f"Cartela #{cartela_no} selected.",
-        message_am=f"ካርቴላ #{cartela_no} ተመርጧል።"
+        message=f"Cartela #{cartela_no} selected! | ካርቴላ #{cartela_no} ተመርጧል።"
     )
 
 
@@ -1371,48 +1461,52 @@ def claim_bingo():
         return error
 
     data = request.get_json(silent=True) or {}
+    raw_no = data.get("cartela_no")
+
     with db_transaction() as conn:
-        room = _current_room(conn)
-        if not room or room["status"] != "PLAYING":
+        room = conn.execute(
+            """SELECT * FROM game_rooms
+               WHERE status IN ('PLAYING','RUNNING')
+               ORDER BY room_id DESC LIMIT 1"""
+        ).fetchone()
+
+        if not room:
             return jsonify(
                 success=False,
-                error="Game is not currently in BINGO calling phase.",
-                error_am="ጨዋታው አሁን የቁጥር መጥሪያ ደረጃ ላይ አይደለም።"
+                error="No active game round right now.",
+                error_am="በአሁኑ ሰዓት ንቁ ጨዋታ የለም።"
             ), 400
 
         rid = room["room_id"]
-        already_won = conn.execute(
-            "SELECT result_id FROM game_results WHERE room_id=?",
-            (rid,)
-        ).fetchone()
-        if already_won:
+
+        if room["winner_user_id"]:
             return jsonify(
                 success=False,
-                error="This round already has a confirmed BINGO winner.",
-                error_am="ለዚህ ዙር አሸናፊ ተረጋግጧል።"
+                error="This round already has a winner.",
+                error_am="ይህ ዙር አሸናፊ አግኝቷል።"
             ), 409
 
         card_row = conn.execute(
-            "SELECT cartela_no, numbers_json FROM cartelas WHERE room_id=? AND user_id=?",
+            "SELECT * FROM cartelas WHERE room_id=? AND user_id=?",
             (rid, user["user_id"])
         ).fetchone()
+
         if not card_row:
             return jsonify(
                 success=False,
-                error="No cartela selected for this room.",
-                error_am="ለዚህ ዙር የመረጡት ካርቴላ የለም።"
+                error="You do not have a cartela in this round.",
+                error_am="በዚህ ዙር ካርቴላ አልመረጡም።"
             ), 400
 
-        requested_no = data.get("cartela_no")
-        if requested_no is not None and int(requested_no) != int(card_row["cartela_no"]):
+        if raw_no is not None and int(raw_no) != int(card_row["cartela_no"]):
             return jsonify(
                 success=False,
                 error="Cartela mismatch.",
-                error_am="የካርቴላ ቁጥር አልተጣጣመም።"
+                error_am="የካርቴላ ቁጥር አይመሳሰልም።"
             ), 400
 
         matrix = json.loads(card_row["numbers_json"])
-        called_nums = [
+        called = [
             int(r["number"])
             for r in conn.execute(
                 "SELECT number FROM called_numbers WHERE room_id=?",
@@ -1420,26 +1514,20 @@ def claim_bingo():
             ).fetchall()
         ]
 
-        patterns = winning_patterns(matrix, called_nums)
+        patterns = winning_patterns(matrix, called)
         if not patterns:
             return jsonify(
                 success=False,
-                error="No complete horizontal, vertical, or diagonal line matched yet.",
-                error_am="ገና የተሟላ አግድም፣ አቀባዊ ወይም ሰያፍ መስመር አልተገኘም።"
+                error="No complete winning line yet.",
+                error_am="ገና የተሟላ አሸናፊ መስመር የለም።"
             ), 400
 
-        total_stakes = conn.execute(
+        total_cartelas = conn.execute(
             "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
             (rid,)
-        ).fetchone()["n"] * CARTELA_STAKE
-        prize = round(total_stakes * PRIZE_RATE, 2)
-        pattern_label = ", ".join(patterns)
+        ).fetchone()["n"]
+        prize = round(float(total_cartelas) * CARTELA_STAKE * PRIZE_RATE, 2)
 
-        conn.execute(
-            """INSERT INTO game_results(room_id, user_id, cartela_no, winning_pattern, prize_amount)
-               VALUES(?,?,?,?,?)""",
-            (rid, user["user_id"], int(card_row["cartela_no"]), pattern_label, prize)
-        )
         conn.execute(
             """UPDATE game_rooms
                SET status='COMPLETED',
@@ -1448,7 +1536,14 @@ def claim_bingo():
                    prize_amount=?,
                    completed_at=CURRENT_TIMESTAMP
                WHERE room_id=?""",
-            (user["user_id"], int(card_row["cartela_no"]), prize, rid)
+            (user["user_id"], card_row["cartela_no"], prize, rid)
+        )
+
+        conn.execute(
+            """INSERT OR IGNORE INTO game_results(
+                   room_id, user_id, cartela_no, winning_pattern, prize_amount
+               ) VALUES(?, ?, ?, ?, ?)""",
+            (rid, user["user_id"], card_row["cartela_no"], ", ".join(patterns), prize)
         )
 
         if prize > 0:
@@ -1460,190 +1555,122 @@ def claim_bingo():
                 f"room_{rid}_user_{user['user_id']}"
             )
 
-        winner_name = user["first_name"] or user["username"] or f"Player {user['telegram_id']}"
-
     return jsonify(
         success=True,
-        winner_name=winner_name,
-        cartela_no=int(card_row["cartela_no"]),
-        winning_pattern=pattern_label,
         prize_amount=prize,
-        message=f"BINGO confirmed ({pattern_label})! Prize: {prize:.2f} ETB.",
-        message_am=f"ቢንጎ ተረጋግጧል ({pattern_label})! ሽልማት: {prize:.2f} ብር።"
+        patterns=patterns,
+        message=f"BINGO! You won {prize:.2f} ETB! | ቢንጎ! {prize:.2f} ብር አሸንፈዋል!"
     )
 
 
 @app.get("/api/game/history")
 def game_history():
     with db_read() as conn:
-        rows = conn.execute(
-            """SELECT gr.room_id, gr.cartela_no, gr.winning_pattern, gr.prize_amount, gr.created_at,
-                      u.first_name, u.username, u.phone_number
-               FROM game_results gr
-               JOIN users u ON u.user_id = gr.user_id
-               ORDER BY gr.result_id DESC LIMIT 100"""
-        ).fetchall()
-
-    history = [
-        {
-            "no": idx + 1,
-            "winner_name": r["first_name"] or r["username"] or "Player",
-            "phone_number": r["phone_number"] or "",
-            "session": r["room_id"],
-            "room_id": r["room_id"],
-            "cartela_no": r["cartela_no"],
-            "winning_pattern": r["winning_pattern"],
-            "prize_amount": r["prize_amount"],
-            "date": r["created_at"],
-            "created_at": r["created_at"],
-        }
-        for idx, r in enumerate(rows)
-    ]
-
-    return jsonify(success=True, history=history, winners=history)
-
-
-# ============================================================
-# MANAGER AUTHENTICATION & OVERVIEW
-# ============================================================
-
-def manager_authorized():
-    supplied = request.headers.get(
-        "X-Manager-PIN",
-        request.headers.get("X-Admin-Pin", "")
-    )
-
-    return bool(ADMIN_PIN) and hmac.compare_digest(
-        supplied,
-        ADMIN_PIN
+        winners = _recent_winners(conn, limit=30)
+    return jsonify(
+        success=True,
+        history=winners,
+        winners=winners,
     )
 
 
-def manager_guard():
-    if not ADMIN_PIN:
-        return jsonify(
-            success=False,
-            status="error",
-            error="Manager access is not configured. Set ADMIN_PIN in the hosting environment.",
-            error_am="የአስተዳዳሪ መግቢያ አልተዋቀረም። በአስተናጋጅ አካባቢ ADMIN_PIN ያስቀምጡ።",
-        ), 503
-
-    if not manager_authorized():
-        return jsonify(
-            success=False,
-            status="error",
-            error="Invalid or missing Manager PIN.",
-            error_am="የአስተዳዳሪ ፒን ልክ አይደለም ወይም አልገባም።",
-        ), 401
-
-    return None
-
+# ============================================================
+# MANAGER OVERVIEW
+# ============================================================
 
 @app.get("/api/manager/overview")
 def manager_overview():
-    denied = manager_guard()
-    if denied:
-        return denied
+    supplied_pin = request.headers.get("X-Manager-PIN", "").strip()
+    if not ADMIN_PIN or not hmac.compare_digest(supplied_pin, ADMIN_PIN):
+        return jsonify(
+            success=False,
+            error="Invalid manager PIN.",
+            error_am="የተሳሳተ የአስተዳዳሪ ፒን።"
+        ), 401
 
     with db_read() as conn:
-        players_rows = conn.execute(
-            """SELECT u.user_id, u.telegram_id, u.first_name, u.username, u.phone_number,
-                      COALESCE(SUM(lt.amount), 0) AS balance
-               FROM users u
-               LEFT JOIN ledger_transactions lt ON lt.user_id = u.user_id
-               GROUP BY u.user_id
-               ORDER BY u.user_id DESC"""
-        ).fetchall()
-
-        deposits_rows = conn.execute(
-            """SELECT pd.deposit_id, pd.amount, pd.payer_reference, pd.status, pd.created_at,
-                      u.telegram_id, u.first_name, u.username
-               FROM provisional_deposits pd
-               JOIN users u ON u.user_id = pd.user_id
-               ORDER BY pd.deposit_id DESC LIMIT 100"""
-        ).fetchall()
-
-        winners_rows = conn.execute(
-            """SELECT gr.room_id, gr.cartela_no, gr.winning_pattern, gr.prize_amount, gr.created_at,
-                      u.first_name, u.username, u.phone_number
-               FROM game_results gr
-               JOIN users u ON u.user_id = gr.user_id
-               ORDER BY gr.result_id DESC LIMIT 100"""
-        ).fetchall()
-
-        rooms_rows = conn.execute(
-            """SELECT gr.room_id, gr.status, gr.created_at,
-                      (SELECT COUNT(*) FROM cartelas c WHERE c.room_id = gr.room_id) AS selections,
-                      (SELECT COUNT(*) FROM called_numbers cn WHERE cn.room_id = gr.room_id) AS called_count
-               FROM game_rooms gr
-               ORDER BY gr.room_id DESC LIMIT 50"""
-        ).fetchall()
-
-        txns_rows = conn.execute(
-            """SELECT lt.txn_id, lt.txn_type, lt.amount, lt.reference_id, lt.created_at,
-                      u.telegram_id, u.first_name, u.username
-               FROM ledger_transactions lt
-               JOIN users u ON u.user_id = lt.user_id
-               ORDER BY lt.created_at DESC LIMIT 100"""
-        ).fetchall()
-
-        total_deposits = conn.execute(
-            "SELECT COALESCE(SUM(amount), 0) AS s FROM provisional_deposits"
-        ).fetchone()["s"]
-
-        total_balance = conn.execute(
-            "SELECT COALESCE(SUM(amount), 0) AS s FROM ledger_transactions"
-        ).fetchone()["s"]
-
-        latest_room = conn.execute(
-            "SELECT room_id, status FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        players_count = conn.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"]
+        deposits_row = conn.execute(
+            """SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total
+               FROM provisional_deposits"""
         ).fetchone()
+        winners_count = conn.execute("SELECT COUNT(*) AS n FROM game_results").fetchone()["n"]
+        total_balance = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM ledger_transactions"
+        ).fetchone()["total"]
 
-    winners_list = [
-        {
-            "no": idx + 1,
-            "winner_name": r["first_name"] or r["username"] or "Player",
-            "phone_number": r["phone_number"] or "",
-            "room_id": r["room_id"],
-            "session": r["room_id"],
-            "cartela_no": r["cartela_no"],
-            "prize_amount": r["prize_amount"],
-            "winning_pattern": r["winning_pattern"],
-            "created_at": r["created_at"],
-            "date": r["created_at"],
-        }
-        for idx, r in enumerate(winners_rows)
-    ]
+        room = _current_room(conn)
+        players = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT u.telegram_id, u.first_name, u.username, u.phone_number,
+                          COALESCE(SUM(lt.amount), 0) AS balance
+                   FROM users u
+                   LEFT JOIN ledger_transactions lt ON lt.user_id = u.user_id
+                   GROUP BY u.user_id
+                   ORDER BY u.user_id DESC LIMIT 100"""
+            ).fetchall()
+        ]
 
-    stats = {
-        "players": len(players_rows),
-        "deposits": len(deposits_rows),
-        "winners": len(winners_list),
-        "total_deposits": round(float(total_deposits), 2),
-        "total_balance": round(float(total_balance), 2),
-    }
+        deposits = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT pd.deposit_id, pd.amount, pd.payer_reference, pd.status,
+                          pd.created_at, u.telegram_id, u.first_name
+                   FROM provisional_deposits pd
+                   JOIN users u ON u.user_id = pd.user_id
+                   ORDER BY pd.deposit_id DESC LIMIT 100"""
+            ).fetchall()
+        ]
 
-    return jsonify(
-        success=True,
-        stats=stats,
-        room=dict(latest_room) if latest_room else None,
-        players=[dict(r) for r in players_rows],
-        deposits=[dict(r) for r in deposits_rows],
-        winners=winners_list,
-        rooms=[dict(r) for r in rooms_rows],
-        transactions=[dict(r) for r in txns_rows],
-        system={
-            "env": APP_ENV,
-            "cartela_stake": CARTELA_STAKE,
-            "max_cartelas": MAX_CARTELAS,
-            "telebirr_phone": PAYMENT_PHONE,
-        },
-    )
+        rooms = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT gr.room_id, gr.status, gr.created_at,
+                          (SELECT COUNT(*) FROM cartelas c WHERE c.room_id = gr.room_id) AS selections,
+                          (SELECT COUNT(*) FROM called_numbers cn WHERE cn.room_id = gr.room_id) AS called_count
+                   FROM game_rooms gr
+                   ORDER BY gr.room_id DESC LIMIT 50"""
+            ).fetchall()
+        ]
 
+        transactions = [
+            dict(r)
+            for r in conn.execute(
+                """SELECT lt.txn_id, lt.txn_type, lt.amount, lt.reference_id, lt.created_at,
+                          u.telegram_id, u.first_name
+                   FROM ledger_transactions lt
+                   JOIN users u ON u.user_id = lt.user_id
+                   ORDER BY lt.created_at DESC LIMIT 100"""
+            ).fetchall()
+        ]
 
-init_db()
-start_game_engine()
+        return jsonify(
+            success=True,
+            stats={
+                "players": players_count,
+                "deposits": deposits_row["cnt"],
+                "winners": winners_count,
+                "total_deposits": round(float(deposits_row["total"]), 2),
+                "total_balance": round(float(total_balance), 2),
+            },
+            room=dict(room) if room else None,
+            players=players,
+            deposits=deposits,
+            winners=_recent_winners(conn, limit=100),
+            rooms=rooms,
+            transactions=transactions,
+            system={
+                "stake_etb": CARTELA_STAKE,
+                "max_cartelas": MAX_CARTELAS,
+                "selection_seconds": SELECTION_SECONDS,
+                "call_interval_seconds": NUMBER_CALL_INTERVAL,
+            },
+        )
+
 
 if __name__ == "__main__":
+    init_db()
+    start_game_engine()
     port = int(os.environ.get("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port, debug=(APP_ENV == "development"))
+    app.run(host="0.0.0.0", port=port)
