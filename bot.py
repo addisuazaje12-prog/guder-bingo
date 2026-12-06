@@ -203,10 +203,33 @@ async def receive_receipt(
     context: ContextTypes.DEFAULT_TYPE
 ):
     if not context.user_data.get("waiting_for_receipt"):
+        # Normal text, forwarded invitations, and unknown messages
+        # should never be treated as payment receipts.
+        await update.effective_message.reply_text(
+            "Please use the menu buttons below.\n"
+            "እባክዎ ከስር ያሉትን ሜኑ በተኖች ይጠቀሙ።",
+            reply_markup=main_keyboard()
+        )
         return
 
     user = update.effective_user
     receipt = (update.effective_message.text or "").strip()
+
+    # Do not submit a forwarded Guder Bingo invitation as a receipt.
+    invitation_markers = (
+        "https://t.me/guderbingo_bot",
+        "ከጓደኞች ጋር ቢንጎ ይጫወቱ",
+        "በጉደር ቢንጎ ይጫወቱ እና ይዝናኑ",
+    )
+
+    if any(marker in receipt for marker in invitation_markers):
+        await update.effective_message.reply_text(
+            "This is an invitation message, not a payment receipt.\n"
+            "ይህ የግብዣ መልዕክት ነው፤ የክፍያ ደረሰኝ አይደለም።\n\n"
+            "Please send your complete TeleBirr receipt, or use /cancel.\n"
+            "እባክዎ ሙሉ የቴሌብር ደረሰኝዎን ይላኩ ወይም /cancel ይጠቀሙ።"
+        )
+        return
 
     if not receipt or len(receipt) < 10 or len(receipt) > 5000:
         await update.effective_message.reply_text(
