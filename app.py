@@ -143,6 +143,30 @@ def row_get(row, key, default=None):
         return default
 
 
+def normalize_phone(raw):
+    cleaned = re.sub(r"[\s\-()]", "", str(raw or "").strip())
+    if re.fullmatch(r"\+251[79][0-9]{8}", cleaned):
+        return "0" + cleaned[4:]
+    if re.fullmatch(r"251[79][0-9]{8}", cleaned):
+        return "0" + cleaned[3:]
+    if re.fullmatch(r"0[79][0-9]{8}", cleaned):
+        return cleaned
+    if re.fullmatch(r"\+?[0-9]{9,15}", cleaned):
+        return cleaned
+    return ""
+
+
+def save_user_phone(conn, user_id, raw_phone):
+    phone = normalize_phone(raw_phone)
+    if not phone:
+        return ""
+    conn.execute(
+        "UPDATE users SET phone_number=? WHERE user_id=?",
+        (phone, user_id)
+    )
+    return phone
+
+
 def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 
@@ -221,6 +245,7 @@ def init_db():
                 cartela_no INTEGER NOT NULL,
                 winning_pattern TEXT NOT NULL,
                 prize_amount REAL NOT NULL DEFAULT 0,
+                winner_phone TEXT NOT NULL DEFAULT '',
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY(room_id) REFERENCES game_rooms(room_id),
                 FOREIGN KEY(user_id) REFERENCES users(user_id)
@@ -242,6 +267,13 @@ def init_db():
             "game_results",
             "prize_amount",
             "REAL NOT NULL DEFAULT 0"
+        )
+
+        add_column_if_missing(
+            conn,
+            "game_results",
+            "winner_phone",
+            "TEXT NOT NULL DEFAULT ''"
         )
 
         add_column_if_missing(
@@ -659,11 +691,13 @@ def ensure_engine_started():
 
 @app.get("/")
 def home():
-    return send_from_directory(
+    response = send_from_directory(
         BASE_DIR,
         "index.html",
         conditional=True
     )
+    response.headers["Cache-Control"] = "no-store, must-revalidate"
+    return response
 
 
 @app.get("/health")
@@ -763,13 +797,53 @@ def update_phone():
 
     data = request.get_json(silent=True) or {}
 
-    phone = re.sub(
-        r"[\s\-]",
-        "",
-        str(data.get("phone", ""))
+    phone = normalize_phone(
+        data.get("phone") or data.get("phone_number") or ""
     )
 
-    if not re.fullmatch(r"\+?[0-9]{9,15}", phone):
+    if not phone:
+        return jsonify(
+            success=False,
+            error="Enter a valid TeleBirr phone number (e.g. 09... or 07...)."
+        ), 400
+
+    with db_transaction() as conn:
+        save_user_phone(conn, user["user_id"], phone)
+
+    return jsonify(
+        success=True,
+        phone=phone,
+        phone_number=phone,
+        message="Phone number saved."
+    )
+
+
+@app.post("/api/bot/phone")
+def bot_update_phone():
+    supplied = request.headers.get("X-Bot-Secret", "")
+
+    if not BOT_API_SECRET or not hmac.compare_digest(
+        supplied,
+        BOT_API_SECRET
+    ):
+        return jsonify(
+            success=False,
+            error="Unauthorized bot request."
+        ), 401
+
+    data = request.get_json(silent=True) or {}
+    telegram_id = str(data.get("user_id", "")).strip()
+    phone = normalize_phone(
+        data.get("phone") or data.get("phone_number") or ""
+    )
+
+    if not telegram_id.isdigit():
+        return jsonify(
+            success=False,
+            error="Invalid Telegram user."
+        ), 400
+
+    if not phone:
         return jsonify(
             success=False,
             error="Enter a valid phone number."
@@ -777,15 +851,25 @@ def update_phone():
 
     with db_transaction() as conn:
         conn.execute(
-            """UPDATE users SET phone_number=?
-               WHERE user_id=?""",
-            (phone, user["user_id"])
+            """INSERT INTO users(telegram_id,first_name,username,phone_number)
+               VALUES(?,?,?,?)
+               ON CONFLICT(telegram_id) DO UPDATE SET
+                   first_name=CASE WHEN excluded.first_name != '' THEN excluded.first_name ELSE users.first_name END,
+                   username=CASE WHEN excluded.username != '' THEN excluded.username ELSE users.username END,
+                   phone_number=excluded.phone_number""",
+            (
+                telegram_id,
+                str(data.get("first_name", ""))[:100],
+                str(data.get("username", ""))[:100],
+                phone,
+            )
         )
 
     return jsonify(
         success=True,
         phone=phone,
-        message="Phone number saved."
+        phone_number=phone,
+        message="TeleBirr phone number saved."
     )
 
 
@@ -825,6 +909,7 @@ def wallet():
         status="success",
         balance=balance,
         available_balance=balance,
+        phone_number=row_get(user, "phone_number") or "",
         provisional_deposits=round(float(provisional_total), 2),
         transactions=[dict(row) for row in transactions],
         can_select_cartela=can_play,
@@ -969,9 +1054,14 @@ def player_deposit():
         ), 400
 
     amount, reference = details
+    phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
 
     try:
         with db_transaction() as conn:
+            if phone:
+                save_user_phone(conn, user["user_id"], phone)
 
             deposit_id = record_provisional_deposit(
                 conn,
@@ -1045,6 +1135,10 @@ def bot_deposit():
         data.get("receipt", data.get("receipt_text", ""))
     ).strip()
 
+    phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
+
     if not telegram_id.isdigit():
         return jsonify(
             success=False,
@@ -1078,15 +1172,20 @@ def bot_deposit():
         with db_transaction() as conn:
 
             conn.execute(
-                """INSERT INTO users(telegram_id,first_name,username)
-                   VALUES(?,?,?)
+                """INSERT INTO users(telegram_id,first_name,username,phone_number)
+                   VALUES(?,?,?,?)
                    ON CONFLICT(telegram_id) DO UPDATE SET
                        first_name=excluded.first_name,
-                       username=excluded.username""",
+                       username=excluded.username,
+                       phone_number=CASE
+                           WHEN excluded.phone_number != '' THEN excluded.phone_number
+                           ELSE users.phone_number
+                       END""",
                 (
                     telegram_id,
                     str(data.get("first_name", ""))[:100],
                     str(data.get("username", ""))[:100],
+                    phone,
                 )
             )
 
@@ -1130,6 +1229,7 @@ def bot_deposit():
         deposit_id=deposit_id,
         balance=balance,
         available_balance=balance,
+        phone_number=row_get(user, "phone_number") or "",
         can_play=balance >= MIN_PLAY_BALANCE,
         can_select_cartela=balance >= MIN_PLAY_BALANCE,
         required_balance=MIN_PLAY_BALANCE,
@@ -1186,7 +1286,7 @@ def deposit_status(deposit_id):
 def _recent_winners(conn, limit=15):
     rows = conn.execute(
         """SELECT gr.room_id, gr.cartela_no, gr.winning_pattern,
-                  gr.prize_amount, gr.created_at,
+                  gr.prize_amount, gr.winner_phone, gr.created_at,
                   u.first_name, u.username, u.phone_number
            FROM game_results gr
            JOIN users u ON u.user_id = gr.user_id
@@ -1197,12 +1297,18 @@ def _recent_winners(conn, limit=15):
     winners = []
     for r in rows:
         name = (r["first_name"] or r["username"] or "Player").strip()
+        phone_val = (
+            row_get(r, "winner_phone")
+            or row_get(r, "phone_number")
+            or ""
+        ).strip()
         winners.append({
             "room_id": r["room_id"],
             "session": r["room_id"],
             "winner_name": name,
             "winner": name,
-            "phone_number": row_get(r, "phone_number") or "",
+            "phone_number": phone_val,
+            "winner_phone": phone_val,
             "cartela_no": r["cartela_no"],
             "cartela": r["cartela_no"],
             "winning_pattern": r["winning_pattern"],
@@ -1246,6 +1352,7 @@ def game_state():
                 selections=[],
                 winners=_recent_winners(conn),
                 balance=balance_for(conn, user["user_id"]) if user else 0.0,
+                phone_number=row_get(user, "phone_number") or "" if user else "",
             )
 
         rid = room["room_id"]
@@ -1344,6 +1451,7 @@ def game_state():
             selections=selections,
             winners=_recent_winners(conn),
             balance=balance,
+            phone_number=row_get(user, "phone_number") or "" if user else "",
             room={
                 "room_id": rid,
                 "status": status,
@@ -1379,7 +1487,14 @@ def select_cartela():
             error_am=f"የካርቴላ ቁጥር ከ1 እስከ {MAX_CARTELAS} መሆን አለበት።"
         ), 400
 
+    supplied_phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
+
     with db_transaction() as conn:
+        if supplied_phone:
+            save_user_phone(conn, user["user_id"], supplied_phone)
+
         room = conn.execute(
             """SELECT * FROM game_rooms
                WHERE status IN ('OPEN','REGISTRATION')
@@ -1473,8 +1588,20 @@ def claim_bingo():
 
     data = request.get_json(silent=True) or {}
     raw_no = data.get("cartela_no")
+    supplied_phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
 
     with db_transaction() as conn:
+        if supplied_phone:
+            save_user_phone(conn, user["user_id"], supplied_phone)
+
+        fresh_user = conn.execute(
+            "SELECT * FROM users WHERE user_id=?",
+            (user["user_id"],)
+        ).fetchone()
+        winner_phone = normalize_phone(row_get(fresh_user, "phone_number"))
+
         room = conn.execute(
             """SELECT * FROM game_rooms
                WHERE status IN ('PLAYING','RUNNING')
@@ -1552,9 +1679,9 @@ def claim_bingo():
 
         conn.execute(
             """INSERT OR IGNORE INTO game_results(
-                   room_id, user_id, cartela_no, winning_pattern, prize_amount
-               ) VALUES(?, ?, ?, ?, ?)""",
-            (rid, user["user_id"], card_row["cartela_no"], ", ".join(patterns), prize)
+                   room_id, user_id, cartela_no, winning_pattern, prize_amount, winner_phone
+               ) VALUES(?, ?, ?, ?, ?, ?)""",
+            (rid, user["user_id"], card_row["cartela_no"], ", ".join(patterns), prize, winner_phone)
         )
 
         if prize > 0:
@@ -1569,6 +1696,7 @@ def claim_bingo():
     return jsonify(
         success=True,
         prize_amount=prize,
+        phone_number=winner_phone,
         patterns=patterns,
         message="BINGO! You won! | ቢንጎ! አሸንፈዋል!"
     )
@@ -1627,7 +1755,7 @@ def manager_overview():
             dict(r)
             for r in conn.execute(
                 """SELECT pd.deposit_id, pd.amount, pd.payer_reference, pd.status,
-                          pd.created_at, u.telegram_id, u.first_name
+                          pd.created_at, u.telegram_id, u.first_name, u.phone_number
                    FROM provisional_deposits pd
                    JOIN users u ON u.user_id = pd.user_id
                    ORDER BY pd.deposit_id DESC LIMIT 100"""
@@ -1649,7 +1777,7 @@ def manager_overview():
             dict(r)
             for r in conn.execute(
                 """SELECT lt.txn_id, lt.txn_type, lt.amount, lt.reference_id, lt.created_at,
-                          u.telegram_id, u.first_name
+                          u.telegram_id, u.first_name, u.phone_number
                    FROM ledger_transactions lt
                    JOIN users u ON u.user_id = lt.user_id
                    ORDER BY lt.created_at DESC LIMIT 100"""
