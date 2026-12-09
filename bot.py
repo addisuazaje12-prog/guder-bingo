@@ -1,5 +1,4 @@
 import os
-import re
 import logging
 import asyncio
 import html
@@ -9,8 +8,6 @@ from telegram import (
     Update,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    KeyboardButton,
-    ReplyKeyboardMarkup,
     ReplyKeyboardRemove,
     WebAppInfo,
     BotCommand,
@@ -102,63 +99,6 @@ def main_keyboard():
     ])
 
 
-def phone_share_keyboard():
-    return ReplyKeyboardMarkup(
-        [
-            [
-                KeyboardButton(
-                    "📱 Share TeleBirr Number | የቴሌብር ስልክ ቁጥር ያጋሩ",
-                    request_contact=True
-                )
-            ]
-        ],
-        resize_keyboard=True,
-        one_time_keyboard=True,
-    )
-
-
-def _normalize_phone(raw):
-    cleaned = re.sub(r"[\s\-()]", "", str(raw or "").strip())
-    if re.fullmatch(r"\+251[79][0-9]{8}", cleaned):
-        return "0" + cleaned[4:]
-    if re.fullmatch(r"251[79][0-9]{8}", cleaned):
-        return "0" + cleaned[3:]
-    if re.fullmatch(r"0[79][0-9]{8}", cleaned):
-        return cleaned
-    if re.fullmatch(r"\+?[0-9]{9,15}", cleaned):
-        return cleaned
-    return ""
-
-
-async def _sync_phone_to_backend(user, phone):
-    if not BOT_API_SECRET or not phone:
-        return False
-
-    payload = {
-        "user_id": str(user.id),
-        "first_name": user.first_name or "",
-        "username": user.username or "",
-        "phone_number": phone,
-    }
-    headers = {
-        "X-Bot-Secret": BOT_API_SECRET,
-        "Content-Type": "application/json",
-    }
-
-    try:
-        response = await asyncio.to_thread(
-            requests.post,
-            f"{BACKEND_URL}/api/bot/phone",
-            json=payload,
-            headers=headers,
-            timeout=REQUEST_TIMEOUT,
-        )
-        return response.status_code == 200
-    except requests.RequestException:
-        logger.exception("Failed to sync phone to backend for user %s", user.id)
-        return False
-
-
 # ============================================================
 # START
 # ============================================================
@@ -213,18 +153,11 @@ async def deposit_instructions(
     context.user_data["waiting_for_receipt"] = True
 
     safe_num = html.escape(TELEBIRR_NUMBER)
-    saved_phone = context.user_data.get("phone_number", "")
-    phone_line = (
-        f"📱 <b>Recorded TeleBirr Phone:</b> <code>{html.escape(saved_phone)}</code>\n\n"
-        if saved_phone
-        else "📱 <b>Please share your TeleBirr phone number</b> so prizes can be sent to you immediately if you win.\n📱 <b>ቢያሸንፉ ሽልማቱ ወዲያውኑ እንዲላክልዎ የቴሌብር ስልክ ቁጥርዎን ያጋሩ።</b>\n\n"
-    )
 
     message = (
         "💳 <b>DEPOSIT | ገንዘብ ማስገባት</b>\n\n"
         f"🟢 <b>TeleBirr Number (Tap to copy):</b> <code>{safe_num}</code>\n"
         "👤 Account Name: Guder Bingo\n\n"
-        f"{phone_line}"
         "1. Transfer money using TeleBirr.\n"
         "1. በቴሌብር ገንዘብ ያስተላልፉ።\n\n"
         "2. Send the complete payment receipt here as a text message.\n"
@@ -242,43 +175,6 @@ async def deposit_instructions(
     await update.effective_message.reply_text(
         message,
         parse_mode="HTML",
-        reply_markup=phone_share_keyboard() if not saved_phone else main_keyboard(),
-    )
-
-
-# ============================================================
-# CONTACT HANDLER (IMMEDIATE TELEBIRR PHONE RECORDING)
-# ============================================================
-
-async def receive_contact(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE
-):
-    contact = update.effective_message.contact
-    user = update.effective_user
-    if not contact or not user:
-        return
-
-    phone = _normalize_phone(contact.phone_number)
-    if not phone:
-        await update.effective_message.reply_text(
-            "Please share a valid phone number.\n"
-            "እባክዎ ትክክለኛ ስልክ ቁጥር ያጋሩ።",
-            reply_markup=phone_share_keyboard(),
-        )
-        return
-
-    context.user_data["phone_number"] = phone
-    await _sync_phone_to_backend(user, phone)
-
-    await update.effective_message.reply_text(
-        f"✅ TeleBirr number recorded: {phone}\n"
-        f"✅ የቴሌብር ስልክ ቁጥር ተመዝግቧል: {phone}",
-        reply_markup=ReplyKeyboardRemove(),
-    )
-    await update.effective_message.reply_text(
-        "Continue with the menu below.\n"
-        "ከታች ባሉት አዝራሮች ይቀጥሉ።",
         reply_markup=main_keyboard(),
     )
 
@@ -353,14 +249,11 @@ async def receive_receipt(
         )
         return
 
-    saved_phone = context.user_data.get("phone_number", "")
-
     payload = {
         "user_id": str(user.id),
         "first_name": user.first_name or "",
         "last_name": user.last_name or "",
         "username": user.username or "",
-        "phone_number": saved_phone,
         "receipt": receipt,
     }
 
@@ -394,15 +287,6 @@ async def receive_receipt(
             amount = data.get("amount", 0)
             balance = data.get("balance", 0)
             reference = data.get("reference", "")
-            backend_phone = data.get("phone_number") or saved_phone
-            if backend_phone:
-                context.user_data["phone_number"] = backend_phone
-
-            phone_note = (
-                f"📱 TeleBirr Phone: {backend_phone}\n\n"
-                if backend_phone
-                else "📱 Please share your TeleBirr phone number so prizes can be sent to you immediately if you win.\n📱 ቢያሸንፉ ሽልማቱ ወዲያውኑ እንዲላክልዎ የቴሌብር ስልክ ቁጥርዎን ያጋሩ።\n\n"
-            )
 
             await update.effective_message.reply_text(
                 "✅ DEPOSIT CREDITED IMMEDIATELY!\n"
@@ -411,11 +295,10 @@ async def receive_receipt(
                 f"💰 የገባው ገንዘብ: {amount} ብር\n\n"
                 f"💳 Available Balance: ETB {balance}\n"
                 f"💳 ያለው ቀሪ ሂሳብ: {balance} ብር\n\n"
-                f"{phone_note}"
                 f"🔖 Reference: {reference}\n\n"
                 "🎮 You can now open Guder Bingo, select a cartela, and play immediately.\n"
                 "🎮 አሁን ጉደር ቢንጎን ከፍተው ካርቴላ ይምረጡና ወዲያውኑ ይጫወቱ።",
-                reply_markup=phone_share_keyboard() if not backend_phone else main_keyboard(),
+                reply_markup=main_keyboard(),
             )
             return
 
@@ -473,18 +356,11 @@ async def button_handler(
         )
 
     elif action == "withdraw":
-        saved_phone = context.user_data.get("phone_number", "")
-        phone_prompt = (
-            f"\n📱 Recorded TeleBirr Number: {saved_phone}"
-            if saved_phone
-            else "\n📱 Share your TeleBirr phone number below so prizes/payouts can be sent immediately."
-        )
         await query.message.reply_text(
             "💸 Withdrawals are handled by the Guder Bingo manager.\n"
-            "💸 የገንዘብ ማውጣት ጥያቄዎች በጉደር ቢንጎ አስተዳዳሪ ይከናወናሉ።\n"
-            f"{phone_prompt}\n\n"
+            "💸 የገንዘብ ማውጣት ጥያቄዎች በጉደር ቢንጎ አስተዳዳሪ ይከናወናሉ።\n\n"
             f"☎️ Support: {SUPPORT_NUMBER}",
-            reply_markup=phone_share_keyboard() if not saved_phone else main_keyboard(),
+            reply_markup=main_keyboard(),
         )
 
     elif action == "history":
@@ -568,13 +444,6 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("app", open_app))
     application.add_handler(CommandHandler("cancel", cancel))
-
-    application.add_handler(
-        MessageHandler(
-            filters.CONTACT,
-            receive_contact
-        )
-    )
 
     application.add_handler(
         CallbackQueryHandler(button_handler)
