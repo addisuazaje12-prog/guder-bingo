@@ -42,8 +42,8 @@ display:block;color:#159b37;font-size:24px;margin-top:4px
 }
 .welcome{
 background:#2c1d3b;border:0;border-radius:19px;
-margin:18vh auto 12px;padding:28px 20px;text-align:center;
-max-width:560px;min-height:52vh;display:flex;
+margin:12vh auto 12px;padding:28px 20px;text-align:center;
+max-width:560px;min-height:48vh;display:flex;
 flex-direction:column;justify-content:center;align-items:center
 }
 .welcome h2{font-size:27px;color:#ffb900;margin:0 0 10px}
@@ -55,7 +55,8 @@ margin:6px 0 14px;line-height:1.6
 button{
 border:0;border-radius:10px;padding:12px 9px;
 font-weight:800;font-size:13px;cursor:pointer;
-background:var(--gold);color:#182033;touch-action:manipulation
+background:var(--gold);color:#182033;touch-action:manipulation;
+-webkit-tap-highlight-color:transparent
 }
 button.secondary{background:var(--panel2);color:white;border:1px solid var(--line)}
 button.danger{background:var(--red);color:white}
@@ -269,7 +270,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 </style>
 </head>
 
-<body>
+<body class="phase-open">
 <div class="wrap">
 
 <header class="top">
@@ -284,7 +285,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <div class="welcome-am">
 <p>ጨዋታ ለመጀመር በቴሌግራም ቦቱ የሜሴጅ መጻፊያ ላይ /start ይጻፉ። Deposit የሚለውን በመንካት ገንዘብ ያስገቡ።</p>
 </div>
-<button type="button" id="welcomeStartBtn" class="full">▶ Start Game | ጨዋታ ጀምር</button>
+<button type="button" id="welcomeStartBtn" class="full" onclick="startGameFromHome()">▶ Start Game | ጨዋታ ጀምር</button>
 <div class="small" style="margin-top:9px">
 Everyone can watch the live game. A wallet balance is required only to select a cartela. | ሁሉም ሰው ጨዋታውን መመልከት ይችላል። ካርቴላ ለመምረጥ ብቻ በቂ ሂሳብ ያስፈልጋል።
 </div>
@@ -296,16 +297,16 @@ WALLET BALANCE | የኪስ ቦርሳ ሂሳብ
 </div>
 
 <nav class="nav" id="bottomNav">
-<button type="button" id="navGameBtn" data-page="play">🎮 Game | ጨዋታ</button>
-<button type="button" id="navHistoryBtn" data-page="history">🏆 History | ታሪክ</button>
-<button type="button" id="navInviteBtn" data-action="invite">👥 Invite | ጋብዝ</button>
-<button type="button" id="navWalletBtn" data-page="wallet">💳 Wallet | ሂሳብ</button>
-<button type="button" id="navManagerBtn" data-page="manager">⚙ Director | ዳይሬክተር</button>
+<button type="button" id="navGameBtn" data-page="play" onclick="showPage('play')">🎮 Game | ጨዋታ</button>
+<button type="button" id="navHistoryBtn" data-page="history" onclick="showPage('history')">🏆 History | ታሪክ</button>
+<button type="button" id="navInviteBtn" data-action="invite" onclick="inviteFriends()">👥 Invite | ጋብዝ</button>
+<button type="button" id="navWalletBtn" data-page="wallet" onclick="showPage('wallet')">💳 Wallet | ሂሳብ</button>
+<button type="button" id="navManagerBtn" data-page="manager" onclick="showPage('manager')">⚙ Director | ዳይሬክተር</button>
 </nav>
 
 <section id="home" class="panel">
 <h2>Guder Bingo | ጉደር ቢንጎ</h2>
-<button type="button" id="homeDepositBtn" class="full">Deposit | ገንዘብ አስገባ</button>
+<button type="button" id="homeDepositBtn" class="full" onclick="showPage('deposit')">Deposit | ገንዘብ አስገባ</button>
 </section>
 
 <section id="play" class="panel hidden">
@@ -326,15 +327,15 @@ Gold: available | ወርቃማ፦ ክፍት • Green: yours | አረንጓዴ�
 
 <div id="lowBalance" class="status bad hidden">
 Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በቂ ሂሳብ የለዎትም። ቢያንስ 10 ብር ያስገቡ።
-<button type="button" id="lowBalanceDepositBtn" class="secondary">Deposit | ገንዘብ አስገባ</button>
+<button type="button" id="lowBalanceDepositBtn" class="secondary" onclick="showPage('deposit')">Deposit | ገንዘብ አስገባ</button>
 </div>
 
 <div id="cartelas" class="cartelas"></div>
 <div id="selectionMessage" class="status">You can watch without a balance. | ሂሳብ ባይኖርዎትም መመልከት ይችላሉ።</div>
 
 <div class="audio-controls">
-<button type="button" id="startPlayButton">▶ Play Game | ጨዋታ ጀምር</button>
-<button type="button" id="testSoundButton">🔊 Test Sound | ድምፅ ይሞክሩ</button>
+<button type="button" id="startPlayButton" onclick="startGameFromSelection()">▶ Play Game | ጨዋታ ጀምር</button>
+<button type="button" id="testSoundButton" onclick="testAmharicSound()">🔊 Test Sound | ድምፅ ይሞክሩ</button>
 </div>
 
 <div class="audio-hint">
@@ -376,7 +377,7 @@ Tap screen or Test Sound for Amharic voice | ለአማርኛ ድምፅ ስክሪ
 <div>
 <h3>YOUR CARTELA | የእርስዎ ካርቴላ</h3>
 <div id="myCard" class="status playing-cartela">No cartela selected yet. | ካርቴላ አልመረጡም።</div>
-<button type="button" id="claimButton" class="full" disabled>🏆 BINGO! | ቢንጎ!</button>
+<button type="button" id="claimButton" class="full" disabled onclick="claimBingo()">🏆 BINGO! | ቢንጎ!</button>
 <div id="claimHint" class="small">
 Complete a horizontal, vertical, or diagonal line to activate BINGO. | አግድም፣ አቀባዊ ወይም ሰያፍ መስመር ሲሞላ ቢንጎ ይነቃል።
 </div>
@@ -390,13 +391,13 @@ Complete a horizontal, vertical, or diagonal line to activate BINGO. | አግድ
 <h2>💰 Deposit | ገንዘብ ማስገባት</h2>
 <div class="status">
 <b>TeleBirr | ቴሌብር</b><br>
-<span id="telebirrNumber" class="telebirr-number-green" title="Tap to copy | ለመቅዳት ይንኩ">0913706670</span>
+<span id="telebirrNumber" class="telebirr-number-green" title="Tap to copy | ለመቅዳት ይንኩ" onclick="copyText('0913706670')">0913706670</span>
 <span id="copyFeedback" class="copy-feedback hidden"></span><br>
-<button type="button" id="copyTelebirrBtn" class="secondary">Copy number | ቁጥሩን ቅዳ</button>
+<button type="button" id="copyTelebirrBtn" class="secondary" onclick="copyText('0913706670')">Copy number | ቁጥሩን ቅዳ</button>
 </div>
 <p>1. Transfer using TeleBirr. 2. Copy the complete receipt text. 3. Open the Guder Bingo bot, send /start, choose Deposit and submit the receipt.</p>
 <p>1. በቴሌብር ያስተላልፉ። 2. የደረሰኙን ጽሑፍ ይቅዱ። 3. ቦቱን ከፍተው /start ይላኩ፤ Deposit በመጫን ደረሰኙን ያስገቡ።</p>
-<button type="button" id="openBotDepositBtn" class="full">Open Telegram Bot | ቴሌግራም ቦትን ክፈት</button>
+<button type="button" id="openBotDepositBtn" class="full" onclick="openBotDeposit()">Open Telegram Bot | ቴሌግራም ቦትን ክፈት</button>
 <div class="small">
 Receipt submission credits your wallet immediately so you can play right away. | ደረሰኙ እንደተላከ ወዲያውኑ ሂሳብዎ ይጨመራል፤ ወዲያውኑ መጫወት ይችላሉ።
 </div>
@@ -405,8 +406,8 @@ Receipt submission credits your wallet immediately so you can play right away. |
 <section id="wallet" class="panel hidden">
 <h2>👛 My Wallet | የእኔ ሂሳብ</h2>
 <div id="walletDetails" class="status">Available balance | ያለው ሂሳብ: 0.00 ETB</div>
-<button type="button" id="refreshWalletBtn" class="secondary full">Refresh balance | ሂሳቡን አድስ</button>
-<button type="button" id="walletDepositBtn" class="full" style="margin-top:8px">Deposit | ገንዘብ አስገባ</button>
+<button type="button" id="refreshWalletBtn" class="secondary full" onclick="refreshWallet()">Refresh balance | ሂሳቡን አድስ</button>
+<button type="button" id="walletDepositBtn" class="full" style="margin-top:8px" onclick="showPage('deposit')">Deposit | ገንዘብ አስገባ</button>
 </section>
 
 <section id="history" class="panel hidden">
@@ -423,7 +424,7 @@ Restricted manager access. Enter your private manager PIN. | ለአስተዳዳ�
 <div id="managerLogin">
 <label for="managerPin">Manager PIN | የአስተዳዳሪ ፒን</label>
 <input id="managerPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter private PIN">
-<button type="button" id="managerLoginBtn" class="full">Unlock Manager Panel | የአስተዳዳሪ ፓነሉን ክፈት</button>
+<button type="button" id="managerLoginBtn" class="full" onclick="unlockManager()">Unlock Manager Panel | የአስተዳዳሪ ፓነሉን ክፈት</button>
 </div>
 
 <div id="managerMessage" class="status hidden"></div>
@@ -482,8 +483,8 @@ Restricted manager access. Enter your private manager PIN. | ለአስተዳዳ�
 <h3>System configuration and health | የስርዓቱ ውቅርና ጤና</h3>
 <div id="mSystem" class="status">Loading system information…</div>
 
-<button type="button" id="managerRefreshBtn" class="secondary full" style="margin-top:12px">Refresh all manager data | ሁሉንም የአስተዳዳሪ መረጃ አድስ</button>
-<button type="button" id="managerLogoutBtn" class="danger full" style="margin-top:8px">Lock / Logout | ዝጋ / ውጣ</button>
+<button type="button" id="managerRefreshBtn" class="secondary full" style="margin-top:12px" onclick="loadManager()">Refresh all manager data | ሁሉንም የአስተዳዳሪ መረጃ አድስ</button>
+<button type="button" id="managerLogoutBtn" class="danger full" style="margin-top:8px" onclick="logoutManager()">Lock / Logout | ዝጋ / ውጣ</button>
 </div>
 </section>
 
@@ -515,7 +516,13 @@ tg.expand();
 }catch(e){}
 }
 
-const API='';
+const DEFAULT_REMOTE_API='https://guder-bingo-server.onrender.com';
+const API=(window.location.protocol==='http:'||window.location.protocol==='https:')
+&&!window.location.hostname.includes('github.io')
+&&!window.location.hostname.includes('netlify.app')
+?''
+:DEFAULT_REMOTE_API;
+
 const BOT='https://t.me/guderbingo_bot';
 const TELEBIRR_NUMBER='0913706670';
 const MIN_STAKE=10;
@@ -546,8 +553,13 @@ return h;
 
 async function api(path,opts={}){
 const r=await fetch(API+path,{...opts,headers:headers(opts.headers||{})});
+const rawText=await r.text();
 let d={};
-try{d=await r.json();}catch(e){}
+try{
+d=rawText?JSON.parse(rawText):{};
+}catch(e){
+throw new Error('Server connection error (HTTP '+r.status+')');
+}
 if(!r.ok||d.success===false){
 throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
 }
@@ -595,7 +607,7 @@ try{
 const pages=['home','play','deposit','wallet','history','manager'];
 if(!pages.includes(name)){return;}
 const welcome=$('welcomePanel');
-if(name!=='home'&&welcome){welcome.classList.add('hidden');}
+if(welcome){welcome.classList.add('hidden');}
 pages.forEach(x=>{
 const page=$(x);
 if(page){page.classList.toggle('hidden',x!==name);}
@@ -704,7 +716,7 @@ function unlockAudio(){
 if(audioUnlocked)return;
 audioUnlocked=true;
 try{
-const a=new Audio('/bingo_amharic_audio/b1.mp3');
+const a=new Audio(API+'/bingo_amharic_audio/b1.mp3');
 a.volume=0;
 a.play().then(()=>{a.pause();a.currentTime=0;}).catch(()=>{});
 }catch(e){}
@@ -714,7 +726,7 @@ function playAudioFile(file){
 if(!audioUnlocked){return Promise.resolve();}
 return new Promise(resolve=>{
 try{
-const a=new Audio('/bingo_amharic_audio/'+file);
+const a=new Audio(API+'/bingo_amharic_audio/'+file);
 a.volume=1;
 a.onended=resolve;
 a.onerror=resolve;
@@ -805,7 +817,7 @@ el.innerHTML='';
 const available=new Set((game.available_cartelas||[]).map(Number));
 const taken=new Set((game.taken_cartelas||[]).map(Number));
 const own=Number(game.cartela?.cartela_no||0);
-const open=game.game_status==='OPEN';
+const open=!game.game_status||game.game_status==='OPEN'||game.game_status==='WAITING';
 
 for(let i=1;i<=800;i++){
 const b=document.createElement('button');
@@ -947,7 +959,7 @@ list.forEach(w=>{
 const d=document.createElement('div');
 d.className='list-item';
 d.textContent=(w.winner_name||w.winner||'Player')+' • Cartela '+(w.cartela_no??w.cartela??'--')+' • '+(w.date||w.created_at||'');
-el.append(d);
+el.appendChild(d);
 });
 }
 
@@ -1017,6 +1029,7 @@ processNewCalls(d.room_id,d.called_numbers||[]);
 updateLowBalanceDisplay();
 }catch(e){
 if($('gameStatus')){$('gameStatus').textContent=e.message;}
+renderCartelas();
 }finally{
 gameRefreshBusy=false;
 }
@@ -1169,6 +1182,20 @@ managerRefreshBusy=false;
 }
 }
 
+window.showPage=showPage;
+window.startGameFromHome=startGameFromHome;
+window.startGameFromSelection=startGameFromSelection;
+window.openBotDeposit=openBotDeposit;
+window.inviteFriends=inviteFriends;
+window.copyText=copyText;
+window.testAmharicSound=testAmharicSound;
+window.refreshWallet=refreshWallet;
+window.selectCartela=selectCartela;
+window.claimBingo=claimBingo;
+window.unlockManager=unlockManager;
+window.logoutManager=logoutManager;
+window.loadManager=loadManager;
+
 document.addEventListener('DOMContentLoaded',()=>{
 if(tg?.initDataUnsafe?.user){
 const u=tg.initDataUnsafe.user;
@@ -1176,32 +1203,9 @@ const full=[u.first_name,u.last_name].filter(Boolean).join(' ')||u.username||'Pl
 if($('playerName'))$('playerName').textContent=full+' • ጉደር ቢንጎ';
 }
 
-document.querySelectorAll('.nav button').forEach(btn=>{
-btn.addEventListener('click',()=>{
-const page=btn.getAttribute('data-page');
-const action=btn.getAttribute('data-action');
-if(page)showPage(page);
-else if(action==='invite')inviteFriends();
-});
-});
-
-if($('welcomeStartBtn'))$('welcomeStartBtn').addEventListener('click',startGameFromHome);
-if($('homeDepositBtn'))$('homeDepositBtn').addEventListener('click',()=>showPage('deposit'));
-if($('lowBalanceDepositBtn'))$('lowBalanceDepositBtn').addEventListener('click',()=>showPage('deposit'));
-if($('walletDepositBtn'))$('walletDepositBtn').addEventListener('click',()=>showPage('deposit'));
-if($('refreshWalletBtn'))$('refreshWalletBtn').addEventListener('click',()=>refreshWallet().catch(()=>{}));
-if($('startPlayButton'))$('startPlayButton').addEventListener('click',startGameFromSelection);
-if($('testSoundButton'))$('testSoundButton').addEventListener('click',()=>testAmharicSound().catch(()=>{}));
-if($('claimButton'))$('claimButton').addEventListener('click',()=>claimBingo().catch(()=>{}));
-if($('copyTelebirrBtn'))$('copyTelebirrBtn').addEventListener('click',()=>copyText(TELEBIRR_NUMBER));
-if($('telebirrNumber'))$('telebirrNumber').addEventListener('click',()=>copyText(TELEBIRR_NUMBER));
-if($('openBotDepositBtn'))$('openBotDepositBtn').addEventListener('click',openBotDeposit);
-if($('managerLoginBtn'))$('managerLoginBtn').addEventListener('click',()=>unlockManager().catch(()=>{}));
-if($('managerRefreshBtn'))$('managerRefreshBtn').addEventListener('click',()=>loadManager().catch(()=>{}));
-if($('managerLogoutBtn'))$('managerLogoutBtn').addEventListener('click',logoutManager);
-
 document.body.addEventListener('pointerdown',unlockAudio,{once:true,passive:true});
 
+renderCartelas();
 showPage('play');
 refreshWallet().catch(()=>{});
 setInterval(()=>{
