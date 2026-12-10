@@ -27,6 +27,7 @@ from telegram.ext import (
 # ============================================================
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+
 APP_URL = os.getenv(
     "APP_URL",
     "https://web-production-65e06d25.up.railway.app"
@@ -37,6 +38,9 @@ BOT_API_SECRET = os.getenv("BOT_API_SECRET", "").strip()
 
 TELEBIRR_NUMBER = os.getenv("TELEBIRR_NUMBER", "0913706670").strip()
 SUPPORT_NUMBER = os.getenv("SUPPORT_NUMBER", "0913706670").strip()
+
+# GUDER BINGO COMMUNITY INVITATION
+COMMUNITY_INVITE_URL = "https://t.me/+OgRPT2-2vhc3ZjM8"
 
 REQUEST_TIMEOUT = 30
 
@@ -84,6 +88,12 @@ def main_keyboard():
             InlineKeyboardButton(
                 "👥 Invite Friends | ጓደኞችን ይጋብዙ",
                 callback_data="invite"
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "👥 Join Guder Bingo Community | ማህበረሰቡን ይቀላቀሉ",
+                url=COMMUNITY_INVITE_URL
             )
         ],
         [
@@ -194,6 +204,7 @@ async def cancel(
         "የገንዘብ ማስገባት ሂደቱ ተሰርዟል።",
         reply_markup=ReplyKeyboardRemove(),
     )
+
     await update.effective_message.reply_text(
         "Main menu | ዋና ሜኑ",
         reply_markup=main_keyboard()
@@ -243,6 +254,7 @@ async def receive_receipt(
 
     if not BOT_API_SECRET:
         logger.error("BOT_API_SECRET is not configured.")
+
         await update.effective_message.reply_text(
             "Deposit service is temporarily unavailable. Please contact support.\n"
             "የገንዘብ ማስገቢያ አገልግሎት ለጊዜው አይሰራም።"
@@ -311,7 +323,10 @@ async def receive_receipt(
         )
 
     except requests.Timeout:
-        logger.warning("Deposit request timed out for Telegram user %s", user.id)
+        logger.warning(
+            "Deposit request timed out for Telegram user %s",
+            user.id
+        )
 
         context.user_data["waiting_for_receipt"] = False
 
@@ -377,7 +392,9 @@ async def button_handler(
         await query.message.reply_text(
             "👥 Invite your friends to Guder Bingo!\n"
             "👥 ጓደኞችዎን ወደ ጉደር ቢንጎ ይጋብዙ!\n\n"
-            f"{invite_link}",
+            f"{invite_link}\n\n"
+            "Join our community group:\n"
+            f"{COMMUNITY_INVITE_URL}",
             reply_markup=main_keyboard()
         )
 
