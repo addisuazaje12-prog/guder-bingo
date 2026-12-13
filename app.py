@@ -31,6 +31,15 @@ def now_str() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def normalize_pin(raw: str) -> str:
+    s = str(raw or "").strip()
+    trans_map = str.maketrans(
+        "٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹０１２３４５６７８９",
+        "0123456789" * 3,
+    )
+    return s.translate(trans_map).strip()
+
+
 def normalize_eth_phone(raw: str) -> str:
     digits = re.sub(r"\D", "", str(raw or ""))
     if digits.startswith("251") and len(digits) == 12:
@@ -242,7 +251,6 @@ def init_db() -> None:
             ensure_column(conn, "deposits", "payer_phone", "TEXT DEFAULT ''")
             ensure_column(conn, "deposits", "receipt_text", "TEXT DEFAULT ''")
 
-            # Clean up any legacy records where merchant receiving number was saved as phone_number
             placeholders = ",".join("?" for _ in MERCHANT_RECEIVING_PHONES)
             conn.execute(
                 f"UPDATE users SET phone_number = '' WHERE phone_number IN ({placeholders})",
@@ -384,8 +392,11 @@ def get_current_room(conn: sqlite3.Connection) -> sqlite3.Row:
 
 
 def require_manager() -> bool:
-    pin = (request.headers.get("X-Manager-PIN") or request.args.get("pin") or "").strip()
-    return bool(MANAGER_PIN) and pin == MANAGER_PIN
+    expected_pin = normalize_pin(os.getenv("MANAGER_PIN", MANAGER_PIN))
+    provided_pin = normalize_pin(
+        request.headers.get("X-Manager-PIN") or request.args.get("pin") or ""
+    )
+    return bool(expected_pin) and provided_pin == expected_pin
 
 
 init_db()
@@ -450,10 +461,6 @@ def api_save_phone():
 
 @app.route("/api/deposit/receipt", methods=["POST"])
 def api_deposit_receipt():
-    """
-    Records a TeleBirr receipt and extracts ONLY the sender's phone number
-    (never PAYMENT_PHONE / 0913706670).
-    """
     data = request.get_json(silent=True) or {}
     receipt_text = str(data.get("receipt_text") or "").strip()
     amount = float(data.get("amount") or 0)
