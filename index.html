@@ -606,6 +606,10 @@ var cartelaSubmitting=false;
 var walletRefreshBusy=false;
 var gameRefreshBusy=false;
 
+function normalizePinValue(val){
+return String(val==null?'':val).trim();
+}
+
 function isMerchantPhone(p){
 var s=String(p||'').trim();
 if(!s)return false;
@@ -621,7 +625,8 @@ return s;
 function headers(extra){
 var h=Object.assign({'Content-Type':'application/json'},extra||{});
 if(tg&&tg.initData){h['X-Telegram-Init-Data']=tg.initData}
-if(managerPin){h['X-Manager-PIN']=managerPin}
+var activePin=normalizePinValue(managerPin);
+if(activePin){h['X-Manager-PIN']=activePin}
 return h;
 }
 
@@ -654,7 +659,7 @@ reportRuntimeError(msg);
 
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
 });
 }
 
@@ -689,7 +694,7 @@ refreshWallet().catch(function(){});
 refreshWallet().catch(function(){});
 }else if(name==='history'){
 refreshHistory().catch(function(){});
-}else if(name==='manager'&&managerPin){
+}else if(name==='manager'&&normalizePinValue(managerPin)){
 loadManager().catch(function(){});
 }
 }
@@ -1215,7 +1220,13 @@ if(el){el.classList.add('hidden')}
 async function loadManager(){
 if(managerRefreshBusy)return;
 var pinInput=$('managerPin');
-if(pinInput&&pinInput.value.trim()){managerPin=pinInput.value.trim()}
+var typedPin=pinInput?normalizePinValue(pinInput.value):'';
+if(typedPin){
+managerPin=typedPin;
+if(pinInput){pinInput.value=typedPin}
+}else{
+managerPin=normalizePinValue(managerPin);
+}
 if(!managerPin){showManagerError('Enter your manager PIN.');return}
 managerRefreshBusy=true;
 try{
