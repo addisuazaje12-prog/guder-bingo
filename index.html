@@ -582,8 +582,11 @@ reportRuntimeError((r&&(r.message||String(r)))||'Async error');
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();}catch(e){}try{tg.expand();}catch(e){}}
 
+var RENDER_API='https://guder-bingo-server.onrender.com';
 var FALLBACK_API='https://web-production-65e06d25.up.railway.app';
-var API=(window.location.protocol==='http:'||window.location.protocol==='https:')?'':FALLBACK_API;
+var hostName=(window.location&&window.location.hostname)||'';
+var isSameOriginBackend=hostName.indexOf('onrender.com')!==-1||hostName.indexOf('railway.app')!==-1||hostName.indexOf('localhost')!==-1||hostName.indexOf('127.0.0.1')!==-1;
+var API=isSameOriginBackend?'':(hostName.indexOf('github.io')!==-1?RENDER_API:FALLBACK_API);
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MERCHANT_PHONES=['0913706670','913706670','251913706670','+251913706670'];
@@ -626,6 +629,9 @@ async function api(path,opts){
 var options=opts||{};
 var r=await fetch(API+path,Object.assign({},options,{headers:headers(options.headers||{})}));
 var rawText=await r.text();
+if(/^\s*</.test(rawText)){
+throw new Error('Backend returned HTML instead of JSON. Check server URL.');
+}
 var d={};
 try{d=rawText?JSON.parse(rawText):{}}catch(e){throw new Error('Server error (HTTP '+r.status+')')}
 if(!r.ok||d.success===false){throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status))}
@@ -648,7 +654,7 @@ reportRuntimeError(msg);
 
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
 });
 }
 
