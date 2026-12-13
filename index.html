@@ -556,6 +556,7 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <div id="winnerPrize" class="status">Winner announcement | የአሸናፊ ማስታወቂያ</div>
 <div id="winnerCard"></div>
 <div id="winnerTimer" class="winner-timer">Next round begins shortly | ቀጣዩ ዙር በቅርቡ ይጀምራል</div>
+<button type="button" id="closeWinnerBtn" class="full" style="margin-top:12px">Continue | ቀጥል</button>
 </div>
 </div>
 
@@ -582,11 +583,10 @@ reportRuntimeError((r&&(r.message||String(r)))||'Async error');
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();}catch(e){}try{tg.expand();}catch(e){}}
 
-var RENDER_API='https://guder-bingo-server.onrender.com';
-var FALLBACK_API='https://web-production-65e06d25.up.railway.app';
+var RAILWAY_API='https://web-production-65e06d25.up.railway.app';
 var hostName=(window.location&&window.location.hostname)||'';
-var isSameOriginBackend=hostName.indexOf('onrender.com')!==-1||hostName.indexOf('railway.app')!==-1||hostName.indexOf('localhost')!==-1||hostName.indexOf('127.0.0.1')!==-1;
-var API=isSameOriginBackend?'':(hostName.indexOf('github.io')!==-1?RENDER_API:FALLBACK_API);
+var isSameOriginBackend=hostName.indexOf('railway.app')!==-1||hostName.indexOf('localhost')!==-1||hostName.indexOf('127.0.0.1')!==-1;
+var API=isSameOriginBackend?'':RAILWAY_API;
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MERCHANT_PHONES=['0913706670','913706670','251913706670','+251913706670'];
@@ -599,6 +599,7 @@ var managerPin='';
 var audioUnlocked=false;
 var lastAudioRoom=null;
 var lastWinnerRoom=null;
+var dismissedWinnerRoom=null;
 var seenCalls=new Set();
 var callAudio=Promise.resolve();
 var managerRefreshBusy=false;
@@ -635,7 +636,7 @@ var options=opts||{};
 var r=await fetch(API+path,Object.assign({},options,{headers:headers(options.headers||{})}));
 var rawText=await r.text();
 if(/^\s*</.test(rawText)){
-throw new Error('Backend returned HTML instead of JSON. Check server URL.');
+throw new Error('Backend returned HTML instead of JSON. Check Railway URL.');
 }
 var d={};
 try{d=rawText?JSON.parse(rawText):{}}catch(e){throw new Error('Server error (HTTP '+r.status+')')}
@@ -937,15 +938,24 @@ el.append(d);
 });
 }
 
+function closeWinnerScreen(){
+dismissedWinnerRoom=String(game.room_id!=null?game.room_id:'');
+if($('winnerScreen')){$('winnerScreen').classList.add('hidden')}
+}
+
 function renderWinnerScreen(d){
 var room=d.room||{};
-if(d.game_status!=='COMPLETED'){
+var currentRoomKey=String(d.room_id!=null?d.room_id:'');
+if(d.game_status!=='COMPLETED'||dismissedWinnerRoom===currentRoomKey){
 if($('winnerScreen')){$('winnerScreen').classList.add('hidden')}
 return;
 }
 var winner=(d.winners||[]).find(function(w){return Number(w.room_id)===Number(d.room_id)});
 var winnerName=(winner&&(winner.winner_name||winner.winner))||room.winner_name;
-if(!winnerName)return;
+if(!winnerName){
+if($('winnerScreen')){$('winnerScreen').classList.add('hidden')}
+return;
+}
 if($('winnerScreen')){$('winnerScreen').classList.remove('hidden')}
 if($('winnerName')){$('winnerName').textContent=winnerName}
 var winnerCartela=(winner&&(winner.cartela_no||winner.cartela))||room.winner_cartela||'--';
@@ -1322,6 +1332,7 @@ if($('savePhoneBtn')){$('savePhoneBtn').onclick=function(){savePhone()}}
 if($('startPlayButton')){$('startPlayButton').onclick=function(){unlockAudio();refreshGame()}}
 if($('testSoundButton')){$('testSoundButton').onclick=function(){testAmharicSound()}}
 if($('claimButton')){$('claimButton').onclick=function(){claimBingo()}}
+if($('closeWinnerBtn')){$('closeWinnerBtn').onclick=function(){closeWinnerScreen()}}
 if($('copyTelebirrBtn')){$('copyTelebirrBtn').onclick=function(){copyText(TELEBIRR_NUMBER)}}
 if($('telebirrNumber')){$('telebirrNumber').onclick=function(){copyText(TELEBIRR_NUMBER)}}
 if($('openBotDepositBtn')){$('openBotDepositBtn').onclick=function(){openBotDeposit()}}
