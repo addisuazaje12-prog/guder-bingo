@@ -606,6 +606,9 @@ var managerRefreshBusy=false;
 var cartelaSubmitting=false;
 var walletRefreshBusy=false;
 var gameRefreshBusy=false;
+var timerAnchorSec=0;
+var timerAnchorPerf=0;
+var timerRoomKey='';
 
 function normalizePinValue(val){
 return String(val==null?'':val).trim();
@@ -782,6 +785,36 @@ async function testAmharicSound(){
 unlockAudio();
 await playAudioFile('b1.mp3');
 notify('Sound test completed | የድምፅ ሙከራ ተጠናቋል');
+}
+
+function extractServerSeconds(d){
+if(!d)return 0;
+var raw=(d.remaining_seconds!=null?d.remaining_seconds:(d.time_left!=null?d.time_left:(d.countdown!=null?d.countdown:(d.seconds_left!=null?d.seconds_left:0))));
+var n=Number(raw);
+return Number.isFinite(n)&&n>0?Math.floor(n):0;
+}
+
+function syncCountdownAnchor(d){
+var roomKey=String(d.room_id!=null?d.room_id:'')+'|'+(d.game_status||'');
+var serverSec=extractServerSeconds(d);
+if(roomKey!==timerRoomKey||serverSec>0){
+timerRoomKey=roomKey;
+timerAnchorSec=serverSec;
+timerAnchorPerf=performance.now();
+}
+}
+
+function currentCountdownSeconds(){
+if(!timerAnchorSec)return 0;
+var elapsed=Math.floor((performance.now()-timerAnchorPerf)/1000);
+var rem=timerAnchorSec-elapsed;
+return rem>0?rem:0;
+}
+
+function renderCountdownLabels(){
+var sec=currentCountdownSeconds();
+if($('timeLeft')){$('timeLeft').textContent=sec+' sec'}
+if($('selectionClock')){$('selectionClock').textContent=sec+'s'}
 }
 
 async function refreshWallet(){
@@ -968,7 +1001,7 @@ label.textContent='Winning cartela | የአሸናፊው ካርቴላ #'+card.car
 $('winnerCard').append(label,makeCardElement(card.numbers,d.called_numbers||[]));
 }
 if($('winnerTimer')){
-$('winnerTimer').textContent='Next round begins in '+(d.remaining_seconds!=null?d.remaining_seconds:0)+' seconds | ቀጣዩ ዙር በቅርቡ ይጀምራል';
+$('winnerTimer').textContent='Next round begins in '+currentCountdownSeconds()+' seconds | ቀጣዩ ዙር በቅርቡ ይጀምራል';
 }
 if(lastWinnerRoom!==d.room_id&&audioUnlocked){
 lastWinnerRoom=d.room_id;
@@ -986,9 +1019,9 @@ if(typeof d.balance==='number'){walletBalance=Number(d.balance)}
 var phase=d.game_status||'WAITING';
 if($('phase')){$('phase').textContent=phase}
 if($('roomId')){$('roomId').textContent=(d.room_id!=null?d.room_id:'--')}
-if($('timeLeft')){$('timeLeft').textContent=(d.remaining_seconds!=null?d.remaining_seconds:0)+' sec'}
-if($('selectionClock')){$('selectionClock').textContent=(d.remaining_seconds!=null?d.remaining_seconds:0)+'s'}
 if($('selectionBalance')){$('selectionBalance').textContent=money(walletBalance)+' ETB'}
+syncCountdownAnchor(d);
+renderCountdownLabels();
 document.body.classList.toggle('phase-open',phase==='OPEN'||phase==='WAITING');
 document.body.classList.toggle('phase-running',phase==='RUNNING'||phase==='PLAYING'||phase==='PREPARING'||phase==='COMPLETED');
 renderBoardStats(d);
@@ -1388,6 +1421,10 @@ refreshGame().catch(function(){});
 }catch(e){
 reportRuntimeError(e.message||String(e));
 }
+
+setInterval(function(){
+renderCountdownLabels();
+},1000);
 
 setInterval(function(){
 refreshGame().catch(function(){});
