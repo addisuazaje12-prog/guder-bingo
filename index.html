@@ -34,7 +34,7 @@ display:flex;flex-direction:column;justify-content:center;align-items:center
 button{
 border:0;border-radius:10px;padding:12px 9px;font-weight:800;font-size:13px;
 cursor:pointer;background:var(--gold);color:#182033;touch-action:manipulation;
--webkit-tap-highlight-color:rgba(255,255,255,0.2)
+-webkit-tap-highlight-color:rgba(255,255,255,0.25)
 }
 button.secondary{background:var(--panel2);color:white;border:1px solid var(--line)}
 button.danger{background:var(--red);color:white}
@@ -129,7 +129,7 @@ background:#2c1d3b;color:var(--gold);border:1px solid var(--line)
 .badge-verified{background:#0f3a26;color:#34d399;border-color:#16b86a}
 #home{display:none!important}
 #play{background:transparent;border:0;padding:0;margin:0}
-#play>h2,#gameStatus{display:none}
+#play>h2{display:none}
 #play .row{background:white;color:#242033;border-radius:12px;padding:10px 5px;margin-bottom:12px}
 #play .metric{background:transparent;color:#333;text-align:center;padding:0;font-size:11px}
 #play .metric b{font-size:15px;color:#713a91}
@@ -225,7 +225,7 @@ WALLET BALANCE | የኪስ ቦርሳ ሂሳብ
 
 <section id="play" class="panel hidden">
 <h2>🎮 LIVE GAME | ቀጥታ ጨዋታ</h2>
-<div id="gameStatus" class="status">Connecting…</div>
+<div id="gameStatus" class="status">Ready</div>
 <div class="row">
 <div class="metric">PHASE | ደረጃ<b id="phase">--</b></div>
 <div class="metric">TIME | ጊዜ<b id="timeLeft">--</b></div>
@@ -351,7 +351,6 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <button type="button" data-ftab="sources">📡 Monitored Sources</button>
 </div>
 
-<!-- Tab 1: Campaigns & Referral Funnel -->
 <div id="ftab-campaigns">
 <h3>Create Custom Campaign Invite Link</h3>
 <div class="row">
@@ -410,7 +409,6 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 </div>
 </div>
 
-<!-- Tab 2: Winners & Repeat Detection -->
 <div id="ftab-winners" class="hidden">
 <h3>Log Public Winner Announcement (Text / OCR)</h3>
 <div class="row">
@@ -462,7 +460,6 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 </div>
 </div>
 
-<!-- Tab 3: Monitored Sources -->
 <div id="ftab-sources" class="hidden">
 <h3>Add or Update Public Bingo Source</h3>
 <div class="row">
@@ -565,15 +562,32 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <script>
 (function(){
 'use strict';
+function $(id){return document.getElementById(id)}
+
+function reportRuntimeError(msg){
+try{
+var st=$('gameStatus');
+if(st){st.textContent='UI Notice: '+msg}
+}catch(e){}
+}
+
+window.addEventListener('error',function(ev){
+reportRuntimeError((ev&&ev.message)||'Script error');
+});
+window.addEventListener('unhandledrejection',function(ev){
+var r=ev&&ev.reason;
+reportRuntimeError((r&&(r.message||String(r)))||'Async error');
+});
+
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();}catch(e){}try{tg.expand();}catch(e){}}
+
 var FALLBACK_API='https://web-production-65e06d25.up.railway.app';
 var API=(window.location.protocol==='http:'||window.location.protocol==='https:')?'':FALLBACK_API;
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MIN_STAKE=10;
 var DERASH_RATE=0.5;
-function $(id){return document.getElementById(id)}
 
 var game={};
 var walletBalance=0;
@@ -613,13 +627,15 @@ return Number.isInteger(v)?String(v):v.toFixed(2);
 }
 
 function notify(msg){
-if(tg&&typeof tg.showAlert==='function'){try{tg.showAlert(msg);return}catch(e){}}
-alert(msg);
+if(tg&&typeof tg.showAlert==='function'){
+try{tg.showAlert(msg);return}catch(e){}
+}
+reportRuntimeError(msg);
 }
 
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
 });
 }
 
@@ -668,8 +684,8 @@ function inviteFriends(){
 var share='https://t.me/share/url?url='+encodeURIComponent(BOT)+'&text='+encodeURIComponent('Join Guder Bingo | ወደ ጉደር ቢንጎ ይቀላቀሉ');
 try{if(tg&&typeof tg.openTelegramLink==='function'){tg.openTelegramLink(share);return}}catch(e){}
 if(navigator.clipboard&&navigator.clipboard.writeText){
-navigator.clipboard.writeText(BOT).then(function(){notify('Bot link copied | የቦት ሊንክ ተቀድቷል')}).catch(function(){prompt('Copy bot link',BOT)});
-}else{prompt('Copy bot link',BOT)}
+navigator.clipboard.writeText(BOT).then(function(){notify('Bot link copied | የቦት ሊንክ ተቀድቷል')}).catch(function(){notify('Invite link: '+BOT)});
+}else{notify('Invite link: '+BOT)}
 }
 
 function showCopyFeedback(msg){
@@ -692,11 +708,11 @@ navigator.clipboard.writeText(val).then(function(){
 showCopyFeedback('Copied '+val+' | ተቀድቷል');notify('Copied '+val+' | ተቀድቷል');
 }).catch(function(){
 if(fallbackCopy(val)){showCopyFeedback('Copied '+val+' | ተቀድቷል');notify('Copied '+val+' | ተቀድቷል')}
-else{prompt('Copy | ቅዳ',val)}
+else{showCopyFeedback(val);notify('Copy: '+val)}
 });
 }else if(fallbackCopy(val)){
 showCopyFeedback('Copied '+val+' | ተቀድቷል');notify('Copied '+val+' | ተቀድቷል');
-}else{prompt('Copy | ቅዳ',val)}
+}else{showCopyFeedback(val);notify('Copy: '+val)}
 }
 
 function unlockAudio(){
@@ -949,7 +965,7 @@ processNewCalls(d.room_id,d.called_numbers||[]);
 updateLowBalanceDisplay();
 renderWinnerScreen(d);
 }catch(e){
-if($('gameStatus')){$('gameStatus').textContent='Cannot load live game | ቀጥታ ጨዋታውን ማግኘት አልተቻለም: '+e.message}
+if($('gameStatus')){$('gameStatus').textContent='Live sync notice: '+e.message}
 }finally{gameRefreshBusy=false}
 }
 
@@ -965,7 +981,6 @@ if($('selectionMessage')){$('selectionMessage').textContent='INSUFFICIENT BALANC
 return;
 }
 if($('lowBalance')){$('lowBalance').classList.add('hidden')}
-if(!confirm('Select cartela '+n+'? | ካርቴላ '+n+' ይምረጡ?'))return;
 cartelaSubmitting=true;
 renderCartelas();
 try{
@@ -1020,7 +1035,6 @@ notify('Phone number saved | የስልክ ቁጥሩ ተቀምጧል');
 }catch(e){notify('Could not save phone | ቁጥሩን ማስቀመጥ አልተቻለም: '+e.message)}
 }
 
-/* AI PLAYER FINDER UI HELPERS */
 function setFinderSubtab(tab){
 ['campaigns','winners','sources'].forEach(function(t){
 var sec=$('ftab-'+t);
@@ -1294,7 +1308,7 @@ if(tab)setFinderSubtab(tab);
 
 document.addEventListener('click',function(ev){
 var target=ev.target;
-if(!target)return;
+if(!target||typeof target.closest!=='function')return;
 
 var cardBtn=target.closest('#cartelas button.cartela');
 if(cardBtn&&!cardBtn.disabled){
@@ -1318,11 +1332,15 @@ if(val)copyText(val);
 });
 }
 
+try{
 bindEvents();
 renderCartelas();
 renderCalls([]);
 refreshWallet().catch(function(){});
 refreshGame().catch(function(){});
+}catch(e){
+reportRuntimeError(e.message||String(e));
+}
 
 setInterval(function(){
 refreshGame().catch(function(){});
