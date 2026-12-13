@@ -586,6 +586,7 @@ var FALLBACK_API='https://web-production-65e06d25.up.railway.app';
 var API=(window.location.protocol==='http:'||window.location.protocol==='https:')?'':FALLBACK_API;
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
+var MERCHANT_PHONES=['0913706670','913706670','251913706670','+251913706670'];
 var MIN_STAKE=10;
 var DERASH_RATE=0.5;
 
@@ -601,6 +602,18 @@ var managerRefreshBusy=false;
 var cartelaSubmitting=false;
 var walletRefreshBusy=false;
 var gameRefreshBusy=false;
+
+function isMerchantPhone(p){
+var s=String(p||'').trim();
+if(!s)return false;
+return MERCHANT_PHONES.indexOf(s)!==-1;
+}
+
+function cleanSenderPhone(p){
+var s=String(p||'').trim();
+if(!s||isMerchantPhone(s))return '';
+return s;
+}
 
 function headers(extra){
 var h=Object.assign({'Content-Type':'application/json'},extra||{});
@@ -635,7 +648,7 @@ reportRuntimeError(msg);
 
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
 });
 }
 
@@ -768,7 +781,8 @@ walletBalance=Number(d.balance!=null?d.balance:0);
 if($('balance')){$('balance').textContent=money(walletBalance)+' ETB'}
 if($('walletDetails')){$('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money(walletBalance)+' ETB'}
 if($('selectionBalance')){$('selectionBalance').textContent=money(walletBalance)+' ETB'}
-if(d.phone_number&&$('playerPhone')&&!$('playerPhone').value){$('playerPhone').value=d.phone_number}
+var senderPhone=cleanSenderPhone(d.phone_number);
+if(senderPhone&&$('playerPhone')&&!$('playerPhone').value){$('playerPhone').value=senderPhone}
 updateLowBalanceDisplay();
 }catch(e){
 if($('walletDetails')){$('walletDetails').textContent='Open via @guderbingo_bot to view balance | ሂሳብዎን ለማየት በቴሌግራም ቦት ይክፈቱ'}
@@ -1028,9 +1042,13 @@ el.append(x);
 }
 
 async function savePhone(){
-var phone=($('playerPhone')?$('playerPhone').value:'').trim();
+var rawPhone=($('playerPhone')?$('playerPhone').value:'').trim();
+if(isMerchantPhone(rawPhone)){
+notify('Enter the sender/player phone number, not the TeleBirr receiving number.');
+return;
+}
 try{
-await api('/api/profile/phone',{method:'POST',body:JSON.stringify({phone:phone})});
+await api('/api/profile/phone',{method:'POST',body:JSON.stringify({phone:rawPhone})});
 notify('Phone number saved | የስልክ ቁጥሩ ተቀምጧል');
 }catch(e){notify('Could not save phone | ቁጥሩን ማስቀመጥ አልተቻለም: '+e.message)}
 }
@@ -1215,7 +1233,7 @@ $('mLiveGame').textContent='Room #'+(lg.room_id||'--')+' • Status: '+(lg.statu
 var players=d.players_list||[];
 if($('mPlayersTable')){
 $('mPlayersTable').innerHTML=players.length?players.map(function(p){
-return '<tr><td>'+safe(p.telegram_id)+'</td><td>'+safe(p.first_name||p.username||'Player')+'</td><td>'+safe(p.phone_number||'')+'</td><td>'+money(p.balance||0)+' ETB</td></tr>';
+return '<tr><td>'+safe(p.telegram_id)+'</td><td>'+safe(p.first_name||p.username||'Player')+'</td><td>'+safe(cleanSenderPhone(p.phone_number))+'</td><td>'+money(p.balance||0)+' ETB</td></tr>';
 }).join(''):'<tr><td colspan="4">No players yet</td></tr>';
 }
 
@@ -1232,7 +1250,8 @@ return '<div class="list-item">#'+Number(dep.deposit_id)+' • '+safe(dep.first_
 var wins=d.winners||[];
 if($('mWinnerTable')){
 $('mWinnerTable').innerHTML=wins.length?wins.map(function(w){
-return '<tr><td>'+Number(w.no||0)+'</td><td>'+safe(w.winner_name)+'</td><td>'+safe(w.phone||'')+'</td><td>#'+Number(w.session||0)+'</td><td>#'+Number(w.cartela_no||0)+'</td><td>'+money(w.prize_amount||0)+' ETB</td><td>'+safe(w.date||'')+'</td></tr>';
+var senderPhone=cleanSenderPhone(w.phone);
+return '<tr><td>'+Number(w.no||0)+'</td><td>'+safe(w.winner_name)+'</td><td>'+safe(senderPhone)+'</td><td>#'+Number(w.session||0)+'</td><td>#'+Number(w.cartela_no||0)+'</td><td>'+money(w.prize_amount||0)+' ETB</td><td>'+safe(w.date||'')+'</td></tr>';
 }).join(''):'<tr><td colspan="7">No winners yet</td></tr>';
 }
 
