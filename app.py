@@ -4,13 +4,22 @@ import random
 import sqlite3
 import threading
 import time
+import hmac
 from datetime import datetime, timezone
 from flask import Flask, jsonify, make_response, request, send_from_directory
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("DATABASE_PATH", os.path.join(BASE_DIR, "guder_bingo.db"))
 AUDIO_DIR = os.path.join(BASE_DIR, "bingo_amharic_audio")
-MANAGER_PIN = os.environ.get("MANAGER_PIN", "1234")
+
+# ADMIN_PIN is checked first to support your existing Railway variable.
+# MANAGER_PIN is also supported for compatibility.
+MANAGER_PIN = str(
+    os.environ.get("ADMIN_PIN")
+    or os.environ.get("MANAGER_PIN")
+    or "1234"
+).strip()
+
 PAYMENT_PHONE = os.environ.get("PAYMENT_PHONE", "0913706670")
 CARTELA_STAKE = float(os.environ.get("CARTELA_STAKE", "10"))
 PRIZE_RATE = float(os.environ.get("PRIZE_RATE", "0.5"))
@@ -172,12 +181,21 @@ def init_db():
                 );
                 """
             )
-            cur = conn.execute("SELECT room_id FROM rooms ORDER BY room_id DESC LIMIT 1").fetchone()
+
+            cur = conn.execute(
+                "SELECT room_id FROM rooms ORDER BY room_id DESC LIMIT 1"
+            ).fetchone()
+
             if not cur:
                 conn.execute(
-                    "INSERT INTO rooms (status, stake, round_deadline, called_numbers, created_at) VALUES (?, ?, ?, ?, ?)",
+                    """
+                    INSERT INTO rooms
+                    (status, stake, round_deadline, called_numbers, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
                     ("OPEN", CARTELA_STAKE, time.time() + ROUND_SECONDS, "[]", now_iso()),
                 )
+
             conn.commit()
         finally:
             conn.close()
@@ -190,41 +208,67 @@ def get_player_id():
     hdr_id = (request.headers.get("X-Telegram-User-Id") or "").strip()
     if hdr_id:
         return hdr_id
+
     q_id = (request.args.get("telegram_id") or "").strip()
     if q_id:
         return q_id
+
     return "guest_demo"
 
 
 def ensure_player(conn, telegram_id, first_name="Player"):
     row = conn.execute(
-        "SELECT * FROM players WHERE telegram_id = ?", (telegram_id,)
+        "SELECT * FROM players WHERE telegram_id = ?",
+        (telegram_id,)
     ).fetchone()
+
     if row:
         return dict(row)
+
     conn.execute(
-        "INSERT INTO players (telegram_id, first_name, phone_number, balance, created_at) VALUES (?, ?, '', 0, ?)",
+        """
+        INSERT INTO players
+        (telegram_id, first_name, phone_number, balance, created_at)
+        VALUES (?, ?, '', 0, ?)
+        """,
         (telegram_id, first_name or "Player", now_iso()),
     )
     conn.commit()
+
     row = conn.execute(
-        "SELECT * FROM players WHERE telegram_id = ?", (telegram_id,)
+        "SELECT * FROM players WHERE telegram_id = ?",
+        (telegram_id,)
     ).fetchone()
+
     return dict(row)
 
 
 def get_or_create_active_room(conn):
     room = conn.execute(
-        "SELECT * FROM rooms WHERE status IN ('OPEN', 'PREPARING', 'RUNNING') ORDER BY room_id DESC LIMIT 1"
+        """
+        SELECT * FROM rooms
+        WHERE status IN ('OPEN', 'PREPARING', 'RUNNING')
+        ORDER BY room_id DESC LIMIT 1
+        """
     ).fetchone()
+
     if room:
         return dict(room)
+
     conn.execute(
-        "INSERT INTO rooms (status, stake, round_deadline, called_numbers, created_at) VALUES (?, ?, ?, ?, ?)",
+        """
+        INSERT INTO rooms
+        (status, stake, round_deadline, called_numbers, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
         ("OPEN", CARTELA_STAKE, time.time() + ROUND_SECONDS, "[]", now_iso()),
     )
     conn.commit()
-    room = conn.execute("SELECT * FROM rooms ORDER BY room_id DESC LIMIT 1").fetchone()
+
+    room = conn.execute(
+        "SELECT * FROM rooms ORDER BY room_id DESC LIMIT 1"
+    ).fetchone()
+
     return dict(room)
 
 
@@ -242,20 +286,27 @@ def advance_room_state(conn, room):
                 (deadline, room["room_id"]),
             )
             conn.commit()
+
         elif now_ts >= deadline:
             sel_count = conn.execute(
                 "SELECT COUNT(*) AS cnt FROM selections WHERE room_id = ?",
                 (room["room_id"],),
             ).fetchone()["cnt"]
+
             if sel_count > 0:
                 next_deadline = now_ts + 3
                 conn.execute(
-                    "UPDATE rooms SET status = 'PREPARING', round_deadline = ? WHERE room_id = ?",
+                    """
+                    UPDATE rooms
+                    SET status = 'PREPARING', round_deadline = ?
+                    WHERE room_id = ?
+                    """,
                     (next_deadline, room["room_id"]),
                 )
                 conn.commit()
                 status = "PREPARING"
                 deadline = next_deadline
+
             else:
                 next_deadline = now_ts + ROUND_SECONDS
                 conn.execute(
@@ -268,7 +319,11 @@ def advance_room_state(conn, room):
     if status == "PREPARING" and now_ts >= deadline:
         next_call_at = now_ts + 2.5
         conn.execute(
-            "UPDATE rooms SET status = 'RUNNING', round_deadline = ? WHERE room_id = ?",
+            """
+            UPDATE rooms
+            SET status = 'RUNNING', round_deadline = ?
+            WHERE room_id = ?
+            """,
             (next_call_at, room["room_id"]),
         )
         conn.commit()
@@ -277,33 +332,49 @@ def advance_room_state(conn, room):
 
     if status == "RUNNING" and now_ts >= deadline:
         remaining = [n for n in range(1, 76) if n not in called]
+
         if remaining:
             picked = random.choice(remaining)
             called.append(picked)
             next_call_at = now_ts + 3.0
+
             conn.execute(
-                "UPDATE rooms SET called_numbers = ?, round_deadline = ? WHERE room_id = ?",
+                """
+                UPDATE rooms
+                SET called_numbers = ?, round_deadline = ?
+                WHERE room_id = ?
+                """,
                 (json.dumps(called), next_call_at, room["room_id"]),
             )
             conn.commit()
+
         else:
             conn.execute(
                 "UPDATE rooms SET status = 'FINISHED' WHERE room_id = ?",
                 (room["room_id"],),
             )
+
             conn.execute(
-                "INSERT INTO rooms (status, stake, round_deadline, called_numbers, created_at) VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO rooms
+                (status, stake, round_deadline, called_numbers, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
                 ("OPEN", CARTELA_STAKE, now_ts + ROUND_SECONDS, "[]", now_iso()),
             )
             conn.commit()
+
             room = conn.execute(
                 "SELECT * FROM rooms ORDER BY room_id DESC LIMIT 1"
             ).fetchone()
+
             return dict(room)
 
     updated = conn.execute(
-        "SELECT * FROM rooms WHERE room_id = ?", (room["room_id"],)
+        "SELECT * FROM rooms WHERE room_id = ?",
+        (room["room_id"],)
     ).fetchone()
+
     return dict(updated)
 
 
@@ -319,29 +390,111 @@ def check_card_bingo(matrix, called_set):
     for r in range(5):
         if all(is_hit(matrix[r][c]) for c in range(5)):
             return True
+
     for c in range(5):
         if all(is_hit(matrix[r][c]) for r in range(5)):
             return True
+
     if all(is_hit(matrix[i][i]) for i in range(5)):
         return True
+
     if all(is_hit(matrix[i][4 - i]) for i in range(5)):
         return True
+
     return False
 
 
-def is_authorized_manager():
-    provided = (
-        request.headers.get("X-Manager-PIN")
-        or request.args.get("pin")
-        or ""
-    ).strip()
-    return bool(MANAGER_PIN) and provided == MANAGER_PIN
+# ============================================================
+# MANAGER / ADMIN PIN AUTHENTICATION
+# ============================================================
 
+def is_authorized_manager():
+    """
+    Accepts the manager PIN from:
+    - X-Manager-PIN header
+    - X-Admin-Pin header
+    - pin URL parameter
+    - JSON body pin / manager_pin
+
+    Supports both ADMIN_PIN and MANAGER_PIN environment variables.
+    """
+
+    configured_pin = str(MANAGER_PIN or "").strip()
+
+    if not configured_pin:
+        return False
+
+    supplied_pins = []
+
+    manager_header = request.headers.get("X-Manager-PIN", "")
+    admin_header = request.headers.get("X-Admin-Pin", "")
+    query_pin = request.args.get("pin", "")
+
+    if manager_header:
+        supplied_pins.append(manager_header)
+
+    if admin_header:
+        supplied_pins.append(admin_header)
+
+    if query_pin:
+        supplied_pins.append(query_pin)
+
+    body = request.get_json(silent=True)
+
+    if isinstance(body, dict):
+        body_pin = body.get("pin") or body.get("manager_pin")
+        if body_pin:
+            supplied_pins.append(str(body_pin))
+
+    for supplied in supplied_pins:
+        supplied = str(supplied).strip().strip('"').strip("'")
+
+        if not supplied:
+            continue
+
+        try:
+            if hmac.compare_digest(
+                supplied.encode("utf-8"),
+                configured_pin.encode("utf-8")
+            ):
+                return True
+        except (TypeError, ValueError):
+            continue
+
+    return False
+
+
+def manager_guard():
+    if not MANAGER_PIN:
+        return jsonify({
+            "success": False,
+            "error": "Manager PIN is not configured."
+        }), 503
+
+    if not is_authorized_manager():
+        return jsonify({
+            "success": False,
+            "error": "Unauthorized manager PIN"
+        }), 401
+
+    return None
+
+
+# ============================================================
+# CORS
+# ============================================================
 
 @app.after_request
 def add_cors_headers(resp):
     resp.headers["Access-Control-Allow-Origin"] = "*"
-    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Manager-PIN, X-Telegram-Init-Data, X-Telegram-User-Id"
+    resp.headers["Access-Control-Allow-Headers"] = (
+        "Content-Type, "
+        "X-Manager-PIN, "
+        "X-Admin-Pin, "
+        "X-Telegram-Init-Data, "
+        "X-Telegram-User-Id, "
+        "Authorization"
+    )
     resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
     return resp
 
@@ -354,33 +507,54 @@ def options_handler(path):
 @app.route("/")
 def index():
     html_path = os.path.join(BASE_DIR, "index.html")
+
     if os.path.exists(html_path):
         with open(html_path, "r", encoding="utf-8") as f:
-            return make_response(f.read(), 200, {"Content-Type": "text/html; charset=utf-8"})
-    return make_response("<h1>Guder Bingo</h1><p>index.html not found.</p>", 200, {"Content-Type": "text/html; charset=utf-8"})
+            return make_response(
+                f.read(),
+                200,
+                {"Content-Type": "text/html; charset=utf-8"}
+            )
+
+    return make_response(
+        "<h1>Guder Bingo</h1><p>index.html not found.</p>",
+        200,
+        {"Content-Type": "text/html; charset=utf-8"}
+    )
 
 
 @app.route("/bingo_amharic_audio/<path:filename>")
 def serve_audio(filename):
     if os.path.isdir(AUDIO_DIR):
         full_path = os.path.join(AUDIO_DIR, filename)
+
         if os.path.isfile(full_path):
             return send_from_directory(AUDIO_DIR, filename)
-    return jsonify({"success": False, "error": "Audio file not found"}), 404
+
+    return jsonify({
+        "success": False,
+        "error": "Audio file not found"
+    }), 404
 
 
 @app.route("/api/health")
 def health():
-    return jsonify({"success": True, "status": "ok", "time": now_iso()})
+    return jsonify({
+        "success": True,
+        "status": "ok",
+        "time": now_iso()
+    })
 
 
 @app.route("/api/wallet")
 def wallet():
     pid = get_player_id()
+
     with db_lock:
         conn = get_conn()
         try:
             player = ensure_player(conn, pid)
+
             return jsonify({
                 "success": True,
                 "telegram_id": player["telegram_id"],
@@ -396,18 +570,28 @@ def save_phone():
     pid = get_player_id()
     body = request.get_json(silent=True) or {}
     phone = str(body.get("phone") or "").strip()
+
     if not phone:
-        return jsonify({"success": False, "error": "Phone required"}), 400
+        return jsonify({
+            "success": False,
+            "error": "Phone required"
+        }), 400
+
     with db_lock:
         conn = get_conn()
         try:
             ensure_player(conn, pid)
+
             conn.execute(
                 "UPDATE players SET phone_number = ? WHERE telegram_id = ?",
                 (phone, pid),
             )
             conn.commit()
-            return jsonify({"success": True, "phone_number": phone})
+
+            return jsonify({
+                "success": True,
+                "phone_number": phone
+            })
         finally:
             conn.close()
 
@@ -415,6 +599,7 @@ def save_phone():
 @app.route("/api/game/state")
 def game_state():
     pid = get_player_id()
+
     with db_lock:
         conn = get_conn()
         try:
@@ -424,12 +609,21 @@ def game_state():
             rid = room["room_id"]
 
             sel_rows = conn.execute(
-                "SELECT telegram_id, cartela_no FROM selections WHERE room_id = ?",
+                """
+                SELECT telegram_id, cartela_no
+                FROM selections WHERE room_id = ?
+                """,
                 (rid,),
             ).fetchall()
+
             taken = [int(r["cartela_no"]) for r in sel_rows]
-            my_row = next((r for r in sel_rows if r["telegram_id"] == pid), None)
+            my_row = next(
+                (r for r in sel_rows if r["telegram_id"] == pid),
+                None
+            )
+
             my_cartela = None
+
             if my_row:
                 c_no = int(my_row["cartela_no"])
                 my_cartela = {
@@ -438,7 +632,11 @@ def game_state():
                 }
 
             called = json.loads(room.get("called_numbers") or "[]")
-            remaining_sec = max(0, int(float(room.get("round_deadline") or 0) - time.time()))
+            remaining_sec = max(
+                0,
+                int(float(room.get("round_deadline") or 0) - time.time())
+            )
+
             players_count = len(taken)
             stake = float(room.get("stake") or CARTELA_STAKE)
             derash = players_count * stake * PRIZE_RATE
@@ -446,7 +644,12 @@ def game_state():
             recent_winners = [
                 dict(w)
                 for w in conn.execute(
-                    "SELECT room_id, winner_name, cartela_no, prize_amount, created_at FROM winners ORDER BY id DESC LIMIT 5"
+                    """
+                    SELECT room_id, winner_name, cartela_no,
+                           prize_amount, created_at
+                    FROM winners
+                    ORDER BY id DESC LIMIT 5
+                    """
                 ).fetchall()
             ]
 
@@ -479,13 +682,20 @@ def game_state():
 def select_cartela():
     pid = get_player_id()
     body = request.get_json(silent=True) or {}
+
     try:
         cartela_no = int(body.get("cartela_no"))
     except (TypeError, ValueError):
-        return jsonify({"success": False, "error": "Invalid cartela number"}), 400
+        return jsonify({
+            "success": False,
+            "error": "Invalid cartela number"
+        }), 400
 
     if cartela_no < 1 or cartela_no > 800:
-        return jsonify({"success": False, "error": "Cartela must be between 1 and 800"}), 400
+        return jsonify({
+            "success": False,
+            "error": "Cartela must be between 1 and 800"
+        }), 400
 
     with db_lock:
         conn = get_conn()
@@ -493,42 +703,83 @@ def select_cartela():
             player = ensure_player(conn, pid)
             room = get_or_create_active_room(conn)
             room = advance_room_state(conn, room)
+
             if room["status"] not in ("OPEN", "WAITING"):
-                return jsonify({"success": False, "error": "Selection closed for this round"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "Selection closed for this round"
+                }), 400
 
             stake = float(room.get("stake") or CARTELA_STAKE)
             bal = float(player["balance"] or 0)
+
             if bal < stake:
-                return jsonify({"success": False, "error": "Insufficient balance"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "Insufficient balance"
+                }), 400
 
             existing = conn.execute(
-                "SELECT cartela_no FROM selections WHERE room_id = ? AND telegram_id = ?",
+                """
+                SELECT cartela_no FROM selections
+                WHERE room_id = ? AND telegram_id = ?
+                """,
                 (room["room_id"], pid),
             ).fetchone()
+
             if existing:
-                return jsonify({"success": False, "error": "You already selected a cartela"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "You already selected a cartela"
+                }), 400
 
             taken = conn.execute(
-                "SELECT id FROM selections WHERE room_id = ? AND cartela_no = ?",
+                """
+                SELECT id FROM selections
+                WHERE room_id = ? AND cartela_no = ?
+                """,
                 (room["room_id"], cartela_no),
             ).fetchone()
+
             if taken:
-                return jsonify({"success": False, "error": "Cartela already taken"}), 409
+                return jsonify({
+                    "success": False,
+                    "error": "Cartela already taken"
+                }), 409
 
             new_bal = bal - stake
+
             conn.execute(
                 "UPDATE players SET balance = ? WHERE telegram_id = ?",
                 (new_bal, pid),
             )
+
             conn.execute(
-                "INSERT INTO selections (room_id, telegram_id, cartela_no, created_at) VALUES (?, ?, ?, ?)",
+                """
+                INSERT INTO selections
+                (room_id, telegram_id, cartela_no, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
                 (room["room_id"], pid, cartela_no, now_iso()),
             )
+
             conn.execute(
-                "INSERT INTO transactions (telegram_id, txn_type, amount, reference_id, created_at) VALUES (?, ?, ?, ?, ?)",
-                (pid, "CARTELA_STAKE", -stake, f"ROOM-{room['room_id']}-C{cartela_no}", now_iso()),
+                """
+                INSERT INTO transactions
+                (telegram_id, txn_type, amount, reference_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    pid,
+                    "CARTELA_STAKE",
+                    -stake,
+                    f"ROOM-{room['room_id']}-C{cartela_no}",
+                    now_iso()
+                ),
             )
+
             conn.commit()
+
             return jsonify({
                 "success": True,
                 "message": f"Cartela #{cartela_no} selected",
@@ -541,33 +792,60 @@ def select_cartela():
 @app.route("/api/game/claim", methods=["POST"])
 def claim_bingo():
     pid = get_player_id()
+
     with db_lock:
         conn = get_conn()
         try:
             player = ensure_player(conn, pid)
             room = get_or_create_active_room(conn)
             rid = room["room_id"]
+
             if room["status"] != "RUNNING":
-                return jsonify({"success": False, "error": "Game is not currently running"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "Game is not currently running"
+                }), 400
 
             sel = conn.execute(
-                "SELECT cartela_no FROM selections WHERE room_id = ? AND telegram_id = ?",
+                """
+                SELECT cartela_no FROM selections
+                WHERE room_id = ? AND telegram_id = ?
+                """,
                 (rid, pid),
             ).fetchone()
+
             if not sel:
-                return jsonify({"success": False, "error": "You do not have a cartela in this round"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "You do not have a cartela in this round"
+                }), 400
 
             cartela_no = int(sel["cartela_no"])
             matrix = generate_cartela_matrix(cartela_no)
-            called_set = set(json.loads(room.get("called_numbers") or "[]"))
+            called_set = set(
+                json.loads(room.get("called_numbers") or "[]")
+            )
 
             if not check_card_bingo(matrix, called_set):
-                return jsonify({"success": False, "error": "No winning line yet"}), 400
+                return jsonify({
+                    "success": False,
+                    "error": "No winning line yet"
+                }), 400
 
             players_count = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM selections WHERE room_id = ?", (rid,)
+                """
+                SELECT COUNT(*) AS cnt FROM selections
+                WHERE room_id = ?
+                """,
+                (rid,)
             ).fetchone()["cnt"]
-            prize = float(players_count) * float(room.get("stake") or CARTELA_STAKE) * PRIZE_RATE
+
+            prize = (
+                float(players_count)
+                * float(room.get("stake") or CARTELA_STAKE)
+                * PRIZE_RATE
+            )
+
             winner_name = player["first_name"] or pid
             new_bal = float(player["balance"] or 0) + prize
 
@@ -575,23 +853,58 @@ def claim_bingo():
                 "UPDATE players SET balance = ? WHERE telegram_id = ?",
                 (new_bal, pid),
             )
+
             conn.execute(
-                "UPDATE rooms SET status = 'FINISHED', winner_telegram_id = ?, winner_name = ?, winner_cartela = ?, winner_prize = ? WHERE room_id = ?",
+                """
+                UPDATE rooms
+                SET status = 'FINISHED',
+                    winner_telegram_id = ?,
+                    winner_name = ?,
+                    winner_cartela = ?,
+                    winner_prize = ?
+                WHERE room_id = ?
+                """,
                 (pid, winner_name, cartela_no, prize, rid),
             )
+
             conn.execute(
-                "INSERT INTO winners (room_id, telegram_id, winner_name, phone_number, cartela_no, prize_amount, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (rid, pid, winner_name, player["phone_number"] or "", cartela_no, prize, now_iso()),
+                """
+                INSERT INTO winners
+                (room_id, telegram_id, winner_name, phone_number,
+                 cartela_no, prize_amount, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    rid,
+                    pid,
+                    winner_name,
+                    player["phone_number"] or "",
+                    cartela_no,
+                    prize,
+                    now_iso()
+                ),
             )
+
             conn.execute(
-                "INSERT INTO transactions (telegram_id, txn_type, amount, reference_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO transactions
+                (telegram_id, txn_type, amount, reference_id, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
                 (pid, "BINGO_PRIZE", prize, f"WIN-ROOM-{rid}", now_iso()),
             )
+
             conn.execute(
-                "INSERT INTO rooms (status, stake, round_deadline, called_numbers, created_at) VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO rooms
+                (status, stake, round_deadline, called_numbers, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
                 ("OPEN", CARTELA_STAKE, time.time() + ROUND_SECONDS, "[]", now_iso()),
             )
+
             conn.commit()
+
             return jsonify({
                 "success": True,
                 "message": f"BINGO! You won {prize:.2f} ETB!",
@@ -608,17 +921,31 @@ def game_history():
         conn = get_conn()
         try:
             rows = conn.execute(
-                "SELECT id, room_id, winner_name, cartela_no, prize_amount, created_at AS date FROM winners ORDER BY id DESC LIMIT 30"
+                """
+                SELECT id, room_id, winner_name, cartela_no,
+                       prize_amount, created_at AS date
+                FROM winners
+                ORDER BY id DESC LIMIT 30
+                """
             ).fetchall()
-            return jsonify({"success": True, "history": [dict(r) for r in rows]})
+
+            return jsonify({
+                "success": True,
+                "history": [dict(r) for r in rows]
+            })
         finally:
             conn.close()
 
 
+# ============================================================
+# MANAGER OVERVIEW
+# ============================================================
+
 @app.route("/api/manager/overview")
 def manager_overview():
-    if not is_authorized_manager():
-        return jsonify({"success": False, "error": "Unauthorized manager PIN"}), 401
+    auth_error = manager_guard()
+    if auth_error:
+        return auth_error
 
     with db_lock:
         conn = get_conn()
@@ -626,18 +953,25 @@ def manager_overview():
             players_list = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT telegram_id, first_name, phone_number, balance FROM players ORDER BY rowid DESC"
+                    """
+                    SELECT telegram_id, first_name, phone_number, balance
+                    FROM players
+                    ORDER BY rowid DESC
+                    """
                 ).fetchall()
             ]
+
             deposits = [
                 dict(r)
                 for r in conn.execute(
                     "SELECT * FROM deposits ORDER BY deposit_id DESC LIMIT 50"
                 ).fetchall()
             ]
+
             winners_rows = conn.execute(
                 "SELECT * FROM winners ORDER BY id DESC LIMIT 50"
             ).fetchall()
+
             winners = [
                 {
                     "no": idx + 1,
@@ -650,16 +984,24 @@ def manager_overview():
                 }
                 for idx, w in enumerate(winners_rows)
             ]
+
             rooms_rows = conn.execute(
                 "SELECT * FROM rooms ORDER BY room_id DESC LIMIT 25"
             ).fetchall()
+
             rooms = []
+
             for rm in rooms_rows:
                 sel_cnt = conn.execute(
-                    "SELECT COUNT(*) AS cnt FROM selections WHERE room_id = ?",
-                    (rm["room_id"],),
+                    """
+                    SELECT COUNT(*) AS cnt FROM selections
+                    WHERE room_id = ?
+                    """,
+                    (rm["room_id"],)
                 ).fetchone()["cnt"]
+
                 called_list = json.loads(rm["called_numbers"] or "[]")
+
                 rooms.append({
                     "room_id": rm["room_id"],
                     "status": rm["status"],
@@ -671,29 +1013,86 @@ def manager_overview():
             transactions = [
                 dict(r)
                 for r in conn.execute(
-                    "SELECT * FROM transactions ORDER BY txn_id DESC LIMIT 50"
+                    """
+                    SELECT * FROM transactions
+                    ORDER BY txn_id DESC LIMIT 50
+                    """
                 ).fetchall()
             ]
 
             active_room = get_or_create_active_room(conn)
+
             active_sel = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM selections WHERE room_id = ?",
-                (active_room["room_id"],),
+                """
+                SELECT COUNT(*) AS cnt FROM selections
+                WHERE room_id = ?
+                """,
+                (active_room["room_id"],)
             ).fetchone()["cnt"]
 
-            total_deposits = sum(float(d.get("amount") or 0) for d in deposits)
-            total_balance = sum(float(p.get("balance") or 0) for p in players_list)
+            total_deposits = sum(
+                float(d.get("amount") or 0) for d in deposits
+            )
 
-            sources = [dict(r) for r in conn.execute("SELECT * FROM finder_sources ORDER BY source_id DESC").fetchall()]
-            campaigns = [dict(r) for r in conn.execute("SELECT * FROM finder_campaigns ORDER BY campaign_id DESC").fetchall()]
-            announcements = [dict(r) for r in conn.execute("SELECT * FROM finder_announcements ORDER BY announcement_id DESC").fetchall()]
-            referrals = [dict(r) for r in conn.execute("SELECT * FROM finder_referrals ORDER BY referral_id DESC").fetchall()]
+            total_balance = sum(
+                float(p.get("balance") or 0) for p in players_list
+            )
 
-            repeat_count = sum(1 for a in announcements if int(a.get("is_repeat_winner") or 0))
-            invites_sent = sum(int(c.get("clicks_count") or 0) for c in campaigns)
-            regs_count = sum(int(c.get("registrations_count") or 0) for c in campaigns)
-            first_games = sum(int(c.get("first_games_count") or 0) for c in campaigns)
-            returning_cnt = sum(int(c.get("returning_players_count") or 0) for c in campaigns)
+            sources = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM finder_sources ORDER BY source_id DESC"
+                ).fetchall()
+            ]
+
+            campaigns = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM finder_campaigns ORDER BY campaign_id DESC"
+                ).fetchall()
+            ]
+
+            announcements = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT * FROM finder_announcements
+                    ORDER BY announcement_id DESC
+                    """
+                ).fetchall()
+            ]
+
+            referrals = [
+                dict(r)
+                for r in conn.execute(
+                    """
+                    SELECT * FROM finder_referrals
+                    ORDER BY referral_id DESC
+                    """
+                ).fetchall()
+            ]
+
+            repeat_count = sum(
+                1 for a in announcements
+                if int(a.get("is_repeat_winner") or 0)
+            )
+
+            invites_sent = sum(
+                int(c.get("clicks_count") or 0) for c in campaigns
+            )
+
+            regs_count = sum(
+                int(c.get("registrations_count") or 0) for c in campaigns
+            )
+
+            first_games = sum(
+                int(c.get("first_games_count") or 0) for c in campaigns
+            )
+
+            returning_cnt = sum(
+                int(c.get("returning_players_count") or 0)
+                for c in campaigns
+            )
 
             return jsonify({
                 "success": True,
@@ -708,7 +1107,9 @@ def manager_overview():
                     "room_id": active_room["room_id"],
                     "status": active_room["status"],
                     "selections": active_sel,
-                    "called_numbers": json.loads(active_room.get("called_numbers") or "[]"),
+                    "called_numbers": json.loads(
+                        active_room.get("called_numbers") or "[]"
+                    ),
                 },
                 "players_list": players_list,
                 "deposits": deposits,
@@ -742,98 +1143,184 @@ def manager_overview():
             conn.close()
 
 
+# ============================================================
+# FINDER CAMPAIGNS
+# ============================================================
+
 @app.route("/api/finder/campaigns", methods=["POST"])
 def create_finder_campaign():
-    if not is_authorized_manager():
-        return jsonify({"success": False, "error": "Unauthorized manager PIN"}), 401
+    auth_error = manager_guard()
+    if auth_error:
+        return auth_error
+
     body = request.get_json(silent=True) or {}
     code = str(body.get("campaign_code") or "").strip()
     title = str(body.get("title") or code).strip()
+
     if not code:
-        return jsonify({"success": False, "error": "Campaign code required"}), 400
+        return jsonify({
+            "success": False,
+            "error": "Campaign code required"
+        }), 400
+
     link = f"https://t.me/guderbingo_bot?start={code}"
+
     with db_lock:
         conn = get_conn()
         try:
             conn.execute(
-                "INSERT OR REPLACE INTO finder_campaigns (campaign_code, title, invite_link) VALUES (?, ?, ?)",
+                """
+                INSERT OR REPLACE INTO finder_campaigns
+                (campaign_code, title, invite_link)
+                VALUES (?, ?, ?)
+                """,
                 (code, title, link),
             )
+
             conn.commit()
-            return jsonify({"success": True, "invite_link": link})
+
+            return jsonify({
+                "success": True,
+                "invite_link": link
+            })
         finally:
             conn.close()
 
 
+# ============================================================
+# FINDER ANNOUNCEMENTS
+# ============================================================
+
 @app.route("/api/finder/announcements", methods=["POST"])
 def add_finder_announcement():
-    if not is_authorized_manager():
-        return jsonify({"success": False, "error": "Unauthorized manager PIN"}), 401
+    auth_error = manager_guard()
+    if auth_error:
+        return auth_error
+
     body = request.get_json(silent=True) or {}
+
     source_name = str(body.get("source_name") or "Manual").strip()
     handle = str(body.get("observed_handle") or "").strip()
     prize = str(body.get("prize_text") or "").strip()
     mode = str(body.get("source_mode") or "Text").strip()
     link = str(body.get("post_link") or "").strip()
+
     if not handle:
-        return jsonify({"success": False, "error": "Observed handle required"}), 400
+        return jsonify({
+            "success": False,
+            "error": "Observed handle required"
+        }), 400
 
     with db_lock:
         conn = get_conn()
         try:
             prev = conn.execute(
-                "SELECT COUNT(*) AS cnt FROM finder_announcements WHERE LOWER(observed_handle) = LOWER(?)",
+                """
+                SELECT COUNT(*) AS cnt
+                FROM finder_announcements
+                WHERE LOWER(observed_handle) = LOWER(?)
+                """,
                 (handle,),
             ).fetchone()["cnt"]
+
             count = int(prev) + 1
             is_repeat = 1 if count > 1 else 0
+
             conn.execute(
                 """
                 INSERT INTO finder_announcements
-                (source_name, observed_handle, prize_text, source_mode, post_link, appearance_count, is_repeat_winner, verification_status, created_at)
+                (
+                    source_name,
+                    observed_handle,
+                    prize_text,
+                    source_mode,
+                    post_link,
+                    appearance_count,
+                    is_repeat_winner,
+                    verification_status,
+                    created_at
+                )
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'Observed', ?)
                 """,
-                (source_name, handle, prize, mode, link, count, is_repeat, now_iso()),
+                (
+                    source_name,
+                    handle,
+                    prize,
+                    mode,
+                    link,
+                    count,
+                    is_repeat,
+                    now_iso()
+                ),
             )
+
             conn.commit()
-            return jsonify({"success": True, "appearance_count": count, "is_repeat_winner": is_repeat})
+
+            return jsonify({
+                "success": True,
+                "appearance_count": count,
+                "is_repeat_winner": is_repeat
+            })
         finally:
             conn.close()
 
 
 @app.route("/api/finder/announcements/<int:ann_id>/review", methods=["POST"])
 def review_finder_announcement(ann_id):
-    if not is_authorized_manager():
-        return jsonify({"success": False, "error": "Unauthorized manager PIN"}), 401
-    with db_lock:
-        conn = get_conn()
-        try:
-            conn.execute(
-                "UPDATE finder_announcements SET verification_status = 'Verified' WHERE announcement_id = ?",
-                (ann_id,),
-            )
-            conn.commit()
-            return jsonify({"success": True})
-        finally:
-            conn.close()
+    auth_error = manager_guard()
+    if auth_error:
+        return auth_error
 
-
-@app.route("/api/finder/sources", methods=["POST"])
-def add_finder_source():
-    if not is_authorized_manager():
-        return jsonify({"success": False, "error": "Unauthorized manager PIN"}), 401
-    body = request.get_json(silent=True) or {}
-    name = str(body.get("name") or "").strip()
-    stype = str(body.get("source_type") or "Telegram Channel / Group").strip()
-    aud = str(body.get("audience_level") or "Medium").strip()
-    if not name:
-        return jsonify({"success": False, "error": "Source name required"}), 400
     with db_lock:
         conn = get_conn()
         try:
             conn.execute(
                 """
-                INSERT INTO finder_sources (name, source_type, audience_level, status, last_seen_at)
+                UPDATE finder_announcements
+                SET verification_status = 'Verified'
+                WHERE announcement_id = ?
+                """,
+                (ann_id,),
+            )
+
+            conn.commit()
+
+            return jsonify({"success": True})
+        finally:
+            conn.close()
+
+
+# ============================================================
+# FINDER SOURCES
+# ============================================================
+
+@app.route("/api/finder/sources", methods=["POST"])
+def add_finder_source():
+    auth_error = manager_guard()
+    if auth_error:
+        return auth_error
+
+    body = request.get_json(silent=True) or {}
+
+    name = str(body.get("name") or "").strip()
+    stype = str(
+        body.get("source_type") or "Telegram Channel / Group"
+    ).strip()
+    aud = str(body.get("audience_level") or "Medium").strip()
+
+    if not name:
+        return jsonify({
+            "success": False,
+            "error": "Source name required"
+        }), 400
+
+    with db_lock:
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO finder_sources
+                (name, source_type, audience_level, status, last_seen_at)
                 VALUES (?, ?, ?, 'Active', ?)
                 ON CONFLICT(name) DO UPDATE SET
                     source_type = excluded.source_type,
@@ -842,7 +1329,9 @@ def add_finder_source():
                 """,
                 (name, stype, aud, now_iso()),
             )
+
             conn.commit()
+
             return jsonify({"success": True})
         finally:
             conn.close()
