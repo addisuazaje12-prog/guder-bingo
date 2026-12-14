@@ -1362,12 +1362,13 @@ refreshWallet().catch(function(){});
 refreshGame().catch(function(){});
 
 setInterval(function(){
-renderCountdownLabels();
+try{renderCountdownLabels()}catch(e){}
 },1000);
 
 setInterval(function(){
+if(document.hidden)return;
 refreshGame().catch(function(){});
-},2500);
+},3000);
 })();
 </script>
 </body>
