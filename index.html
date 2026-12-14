@@ -660,7 +660,6 @@ return {
 }[c];
 });
 }
-
 function setActiveNavTab(name){
 var btns=document.querySelectorAll('.nav button');
 for(var i=0;i<btns.length;i++){
@@ -841,7 +840,7 @@ function renderBoard(numbers){
 var called=new Set((numbers||[]).map(Number));
 var html='';
 for(var col=0;col<5;col++){
-for(var row=0;row<5;row++){
+for(var row=0;row<15;row++){
 var num=col*15+row+1;
 html+='<div class="bingo-cell '+(called.has(num)?'called':'')+'">'+num+'</div>';
 }
