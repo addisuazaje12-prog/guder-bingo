@@ -1,20 +1,20 @@
-import os
-import re
 import json
 import logging
-import urllib.request
+import os
+import re
 import urllib.error
+import urllib.request
 from telegram import (
-    Update,
-    ReplyKeyboardMarkup,
     KeyboardButton,
+    ReplyKeyboardMarkup,
+    Update,
     WebAppInfo,
 )
 from telegram.ext import (
     Application,
     CommandHandler,
-    MessageHandler,
     ContextTypes,
+    MessageHandler,
     filters,
 )
 
@@ -37,6 +37,37 @@ def main_keyboard():
         ],
         resize_keyboard=True,
     )
+
+
+def _get_json(path, params=None):
+    if not API_BASE_URL or not BOT_API_SECRET:
+        return None
+    query = ""
+    if params:
+        qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None and v != ""})
+        if qs:
+            query = f"?{qs}"
+    url = f"{API_BASE_URL}{path}{query}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "X-Bot-Secret": BOT_API_SECRET,
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw) if raw else {}
+    except urllib.error.HTTPError as e:
+        try:
+            err_raw = e.read().decode("utf-8")
+            return json.loads(err_raw) if err_raw else {"success": False, "error": f"HTTP {e.code}"}
+        except Exception:
+            return {"success": False, "error": f"HTTP {e.code}"}
+    except Exception:
+        log.exception("Bot API GET request failed for %s", path)
+        return None
 
 
 def _post_api(path, payload):
@@ -64,35 +95,71 @@ def _post_api(path, payload):
         except Exception:
             return {"success": False, "error": f"HTTP {e.code}"}
     except Exception:
-        log.exception("Bot API request failed for %s", path)
+        log.exception("Bot API POST request failed for %s", path)
+        return None
+
+
+def _parse_float(raw_str):
+    if not raw_str:
+        return None
+    try:
+        val = float(str(raw_str).replace(",", "").strip())
+        return round(val, 2) if 0 < val <= 100000 else None
+    except ValueError:
         return None
 
 
 def _extract_amount_and_ref(text):
-    amount_match = re.search(
-        r"(?:transferred\s+ETB|amount|paid|birr|ETB|total)\s*[:\-]?\s*([0-9,]+(?:\.[0-9]{1,2})?)|ETB\s*([0-9,]+(?:\.[0-9]{1,2})?)|([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)",
+    # Strip balance phrases first so "current balance is ETB 191.11" is not mistaken for the payment amount
+    cleaned_for_amount = re.sub(
+        r"(?i)\b(?:your\s+)?(?:current\s+|available\s+|new\s+)?balance(?:\s+is)?\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:ETB|BIRR|ብር))?",
+        " ",
         text,
-        re.I,
     )
-    amount = None
-    if amount_match:
-        raw_amt = next((g for g in amount_match.groups() if g), None)
-        if raw_amt:
-            try:
-                amount = float(raw_amt.replace(",", ""))
-            except ValueError:
-                amount = None
 
+    # 1. Explicit directional TeleBirr phrasing ("received ETB 20.00", "transferred ETB ...", etc.)
+    directional = re.search(
+        r"(?is)\b(?:received|sent|transferred|paid|credited|debited)\s+"
+        r"(?:an?\s+amount\s+of\s+)?(?:ETB|BIRR|ብር)\s*"
+        r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+        cleaned_for_amount,
+    )
+    amount = _parse_float(directional.group(1)) if directional else None
+
+    # 2. Labeled amount fields or standalone ETB/Birr amounts outside balance text
+    if amount is None:
+        amount_match = re.search(
+            r"(?im)\b(?:transferred\s*amount|transaction\s*amount|payment\s*amount|amount\s*paid|paid\s*amount|amount|total)\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
+            r"(?i)(?:ETB|BIRR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
+            r"(?i)([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)\b",
+            cleaned_for_amount,
+        )
+        if amount_match:
+            raw_amt = next((g for g in amount_match.groups() if g), None)
+            amount = _parse_float(raw_amt)
+
+    # Extract transaction/receipt reference when present
     ref_match = re.search(
-        r"(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|(?:transaction\s*(?:id|no|number|reference)?|reference|txn\s*id|receipt\s*no|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#\-]?\s*([A-Z0-9\-]{3,50})",
+        r"(?i)(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|"
+        r"(?i)(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9][A-Z0-9_./-]{2,49})",
         text,
-        re.I,
     )
     reference = None
     if ref_match:
-        reference = next((g for g in ref_match.groups() if g), None)
+        raw_ref = next((g for g in ref_match.groups() if g), None)
+        if raw_ref:
+            reference = raw_ref.strip(" .,:;#")[:120]
 
     return amount, reference
+
+
+def _looks_like_receipt_attempt(text):
+    return bool(
+        re.search(
+            r"(?i)\b(?:received|transferred|sent|paid|telebirr|ethiotelecom|receipt|transaction|txn|reference|ref|balance|birr|etb)\b|ብር|ደረሰኝ|ግብይት|ሂሳብ",
+            text,
+        )
+    )
 
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -155,6 +222,20 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if "Balance" in text or "ሂሳብ" in text:
+        bal_msg = "💳 Use *Play Guder Bingo* to view your live wallet balance."
+        if user:
+            res = _get_json("/api/wallet", {"telegram_id": str(user.id)})
+            if res and res.get("success"):
+                bal = float(res.get("balance", 0.0))
+                bal_msg = f"💳 *Wallet Balance | የኪስ ቦርሳ ሂሳብ*\n\nCurrent Balance: *{bal:.2f} ETB*"
+        await update.message.reply_text(
+            bal_msg,
+            reply_markup=main_keyboard(),
+            parse_mode="Markdown",
+        )
+        return
+
     if "Invite" in text or "ጋብዝ" in text:
         bot_username = (context.bot.username or "guderbingo_bot").lstrip("@")
         ref_code = f"ref_{user.id}" if user else "guder_invite"
@@ -171,7 +252,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     amount, reference = _extract_amount_and_ref(text)
-    if amount is not None and reference and user:
+    if user and (amount is not None or _looks_like_receipt_attempt(text)):
         res = _post_api(
             "/api/bot/deposit",
             {
@@ -180,15 +261,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "username": user.username or "",
                 "receipt": text,
                 "amount": amount,
-                "payer_reference": reference,
+                "payer_reference": reference or "",
             },
         )
         if res and res.get("success"):
+            credited_amt = float(res.get("amount", amount or 0.0))
+            credited_ref = res.get("reference") or reference or "VERIFIED"
             bal = float(res.get("balance", 0.0))
             await update.message.reply_text(
                 f"✅ *Deposit Credited | ገንዘብ ተጨምሯል*\n"
-                f"Amount: *{amount:.2f} ETB*\n"
-                f"Reference: `{reference}`\n"
+                f"Amount: *{credited_amt:.2f} ETB*\n"
+                f"Reference: `{credited_ref}`\n"
                 f"New Balance: *{bal:.2f} ETB*",
                 reply_markup=main_keyboard(),
                 parse_mode="Markdown",
@@ -212,13 +295,13 @@ def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is required.")
 
-    app = Application.builder().token(BOT_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CommandHandler("help", help_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    tg_app = Application.builder().token(BOT_TOKEN).build()
+    tg_app.add_handler(CommandHandler("start", start_cmd))
+    tg_app.add_handler(CommandHandler("help", help_cmd))
+    tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     log.info("Starting Guder Bingo bot...")
-    app.run_polling(drop_pending_updates=True)
+    tg_app.run_polling(drop_pending_updates=True)
 
 
 if __name__ == "__main__":
