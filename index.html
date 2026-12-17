@@ -552,7 +552,7 @@ return document.getElementById(id);
 function reportRuntimeError(msg){
 try{
 var st=$('gameStatus');
-if(st){st.textContent='UI Notice: '+msg}
+if(st){st.textContent='UI Notice: '+msg;}
 }catch(e){}
 }
 
@@ -568,8 +568,8 @@ reportRuntimeError((r&&(r.message||String(r)))||'Async error');
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 
 if(tg){
-try{tg.ready()}catch(e){}
-try{tg.expand()}catch(e){}
+try{tg.ready();}catch(e){}
+try{tg.expand();}catch(e){}
 }
 
 var RAILWAY_API='https://web-production-65e06d25.up.railway.app';
@@ -690,11 +690,11 @@ reportRuntimeError(msg);
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
 return {
-'&':'&',
-'<':'<',
-'>':'>',
-'"':'"',
-"'":'''
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
 }[c];
 });
 }
