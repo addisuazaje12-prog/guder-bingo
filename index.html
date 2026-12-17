@@ -493,6 +493,9 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <h3>Deposits history | የገቢ ደረሰኞች</h3>
 <div id="mDepositList" class="status">No deposits</div>
 
+<h3>Winner prize payouts | የአሸናፊዎች ሽልማት መላኪያ</h3>
+<div id="mWinnerPayouts" class="status">No winner payouts yet</div>
+
 <h3>Winners register | የአሸናፊዎች መዝገብ</h3>
 <div class="table-wrap">
 <table>
@@ -690,11 +693,11 @@ reportRuntimeError(msg);
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
 return {
-'&':'&amp;',
-'<':'&lt;',
-'>':'&gt;',
-'"':'&quot;',
-"'":'&#39;'
+'&':'&',
+'<':'<',
+'>':'>',
+'"':'"',
+"'":'''
 }[c];
 });
 }
@@ -1316,13 +1319,75 @@ var lg=d.live_game||{};
 $('mLiveGame').textContent='Room #'+(lg.room_id||d.current_room||'--')+' • State: '+(lg.status||d.game_status||'--')+' • Selections: '+(lg.selections!=null?lg.selections:0);
 }
 
+if($('mPlayersTable')){
+var pls=Array.isArray(d.players)?d.players:[];
+if(!pls.length){
+$('mPlayersTable').innerHTML='<tr><td colspan="4">No players yet</td></tr>';
+}else{
+$('mPlayersTable').innerHTML=pls.map(function(p){
+var ph=(p.phone_number||'').trim();
+var phHtml=ph
+?'<b>'+safe(ph)+'</b> <button type="button" class="secondary copy-camp-btn" data-copy="'+safe(ph)+'">Copy</button>'
+:'<span class="small">No phone</span>';
+return '<tr>'+
+'<td><code>'+safe(p.telegram_id)+'</code></td>'+
+'<td>'+safe(p.first_name||'Player')+'</td>'+
+'<td>'+phHtml+'</td>'+
+'<td><b>'+money(p.balance||0)+' ETB</b></td>'+
+'</tr>';
+}).join('');
+}
+}
+
 if($('mDepositList')){
 var deps=Array.isArray(d.deposits)?d.deposits:[];
 if(!deps.length){
 $('mDepositList').textContent='No deposits';
 }else{
 $('mDepositList').innerHTML=deps.map(function(dep){
-return '<div class="list-item">Player <b>'+safe(dep.telegram_id)+'</b> • <b>'+money(dep.amount||0)+' ETB</b> • Ref: <code>'+safe(dep.payer_reference||'')+'</code> • Status: '+safe(dep.status||'')+'</div>';
+var depPhone=(dep.payer_phone||'').trim();
+return '<div class="list-item">Player <b>'+safe(dep.telegram_id)+'</b> • Phone: <b>'+safe(depPhone||'--')+'</b> • <b>'+money(dep.amount||0)+' ETB</b> • Ref: <code>'+safe(dep.payer_reference||'')+'</code> • Status: '+safe(dep.status||'')+'</div>';
+}).join('');
+}
+}
+
+var wins=Array.isArray(d.winners)?d.winners:[];
+
+if($('mWinnerPayouts')){
+if(!wins.length){
+$('mWinnerPayouts').textContent='No winner payouts yet';
+}else{
+$('mWinnerPayouts').innerHTML=wins.map(function(w){
+var ph=(w.phone_number||'').trim();
+var copyBtn=ph
+?' <button type="button" class="secondary copy-camp-btn" data-copy="'+safe(ph)+'">Copy Phone</button>'
+:' <span class="badge badge-repeat">Phone Missing</span>';
+return '<div class="list-item">'+
+'🏆 <b>'+safe(w.winner_name||'Player')+'</b> • Room #'+safe(w.room_id||'')+' • Cartela #'+safe(w.cartela_no||'')+'<br>'+
+'Prize: <b>'+money(w.prize_amount||0)+' ETB</b> • Phone: <b>'+safe(ph||'Not saved')+'</b>'+copyBtn+
+'</div>';
+}).join('');
+}
+}
+
+if($('mWinnerTable')){
+if(!wins.length){
+$('mWinnerTable').innerHTML='<tr><td colspan="7">No winners yet</td></tr>';
+}else{
+$('mWinnerTable').innerHTML=wins.map(function(w,idx){
+var ph=(w.phone_number||'').trim();
+var phCell=ph
+?'<b>'+safe(ph)+'</b> <button type="button" class="secondary copy-camp-btn" data-copy="'+safe(ph)+'">Copy</button>'
+:'<span class="badge badge-repeat">Missing</span>';
+return '<tr>'+
+'<td>'+(idx+1)+'</td>'+
+'<td><b>'+safe(w.winner_name||'Player')+'</b></td>'+
+'<td>'+phCell+'</td>'+
+'<td>Room #'+safe(w.room_id||'')+'</td>'+
+'<td>#'+safe(w.cartela_no||'')+'</td>'+
+'<td><b>'+money(w.prize_amount||0)+' ETB</b></td>'+
+'<td>'+safe(w.created_at||'')+'</td>'+
+'</tr>';
 }).join('');
 }
 }
