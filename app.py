@@ -328,6 +328,9 @@ def get_player_id():
     hdr_id = (request.headers.get("X-Telegram-User-Id") or "").strip()
     if hdr_id:
         return hdr_id
+    q_uid = (request.args.get("uid") or "").strip()
+    if q_uid:
+        return q_uid
     q_id = (request.args.get("telegram_id") or "").strip()
     if q_id:
         return q_id
@@ -373,9 +376,8 @@ def is_authorized_bot_request():
 def extract_receipt_details(receipt_text):
     text = re.sub(r"\s+", " ", (receipt_text or "").strip())
 
-    # Match "paid ETB 10.00" first, ignoring "current balance is ETB ..."
     paid_match = re.search(
-        r"(?:paid|transferred|sent)\s*(?:of\s*)?(?:ETB|Birr)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)",
+        r"(?:paid|received|transferred|sent)\s*(?:of\s*)?(?:ETB|Birr)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)",
         text,
         re.IGNORECASE,
     )
@@ -386,7 +388,6 @@ def extract_receipt_details(receipt_text):
             re.IGNORECASE,
         )
 
-    # Match transaction number/ID or /receipt/<REF>
     ref_match = re.search(
         r"transaction\s*(?:number|id|ref)?\s*(?:is|:)?\s*([A-Z0-9]{6,25})",
         text,
@@ -688,10 +689,10 @@ def api_save_phone():
 def api_submit_deposit_with_phone():
     body = request.get_json(silent=True) or {}
     user = authenticated_user()
-    player_id = str(body.get("telegram_id") or (user["telegram_id"] if user else "") or get_player_id()).strip()
+    player_id = str(body.get("telegram_id") or body.get("user_id") or (user["telegram_id"] if user else "") or get_player_id()).strip()
     first_name = str(body.get("first_name") or (user["first_name"] if user else "Player")).strip()[:100]
-    phone_number = str(body.get("phone_number") or (user.get("phone_number") if user else "") or "").strip()
-    receipt_text = str(body.get("receipt_text") or "").strip()
+    phone_number = str(body.get("phone_number") or body.get("phone") or (user.get("phone_number") if user else "") or "").strip()
+    receipt_text = str(body.get("receipt_text") or body.get("receipt") or "").strip()
 
     ok, payload, status_code = process_receipt_deposit(
         player_id=player_id,
@@ -712,10 +713,10 @@ def api_bot_deposit():
     if not is_authorized_bot_request():
         return jsonify(success=False, error="Unauthorized bot secret"), 401
     body = request.get_json(silent=True) or {}
-    player_id = str(body.get("telegram_id") or "").strip()
+    player_id = str(body.get("telegram_id") or body.get("user_id") or "").strip()
     first_name = str(body.get("first_name") or "Player").strip()[:100]
     phone_number = str(body.get("phone_number") or body.get("phone") or "").strip()
-    receipt_text = str(body.get("receipt_text") or body.get("text") or "").strip()
+    receipt_text = str(body.get("receipt_text") or body.get("receipt") or body.get("text") or "").strip()
 
     ok, payload, status_code = process_receipt_deposit(
         player_id=player_id,
