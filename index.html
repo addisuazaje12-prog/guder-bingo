@@ -564,12 +564,30 @@ var timerRoomKey='';
 
 function normalizePinValue(val){return String(val==null?'':val).trim();}
 
+function getUrlUid(){
+try{
+var params=new URLSearchParams(window.location.search||'');
+return (params.get('uid')||params.get('telegram_id')||'').trim();
+}catch(e){return '';}
+}
+
+function getActiveUid(){
+var tgUid=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.id)?String(tg.initDataUnsafe.user.id).trim():'';
+return tgUid||getUrlUid();
+}
+
+function withUidQuery(path){
+var uid=getActiveUid();
+if(!uid)return path;
+var sep=path.indexOf('?')===-1?'?':'&';
+return path+sep+'uid='+encodeURIComponent(uid);
+}
+
 function headers(extra){
 var h=Object.assign({'Content-Type':'application/json'},extra||{});
 if(tg&&tg.initData)h['X-Telegram-Init-Data']=tg.initData;
-if(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.id){
-h['X-Telegram-User-Id']=String(tg.initDataUnsafe.user.id);
-}
+var uid=getActiveUid();
+if(uid)h['X-Telegram-User-Id']=uid;
 var activePin=normalizePinValue(managerPin);
 if(activePin)h['X-Manager-PIN']=activePin;
 return h;
@@ -605,7 +623,7 @@ try{tg.showAlert(msg);}catch(e){}
 
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
 });
 }
 
@@ -631,8 +649,7 @@ if(page)page.classList.toggle('hidden',x!==name);
 setActiveNavTab(name);
 if(name==='play'){
 unlockAudio();
-refreshGame().catch(function(){});
-refreshWallet().catch(function(){});
+Promise.all([refreshWallet(),refreshGame()]).catch(function(){});
 }else if(name==='wallet'){
 refreshWallet().catch(function(){});
 }else if(name==='history'){
@@ -750,7 +767,7 @@ walletRefreshBusy=true;
 var btn=$('refreshWalletBtn');
 if(btn)btn.disabled=true;
 try{
-var d=await api('/api/wallet');
+var d=await api(withUidQuery('/api/wallet'));
 var bal=Number(d.available_balance!=null?d.available_balance:(d.balance!=null?d.balance:0));
 walletBalance=Number.isFinite(bal)?bal:0;
 if($('balance'))$('balance').textContent=money(walletBalance)+' ETB';
@@ -857,7 +874,7 @@ async function refreshGame(){
 if(gameRefreshBusy)return;
 gameRefreshBusy=true;
 try{
-var d=await api('/api/game/state');
+var d=await api(withUidQuery('/api/game/state'));
 if(d.balance!=null&&Number.isFinite(Number(d.balance))){
 walletBalance=Number(d.balance);
 if($('balance'))$('balance').textContent=money(walletBalance)+' ETB';
@@ -880,10 +897,9 @@ async function selectCartela(cartelaNo){
 if(cartelaSubmitting)return;
 cartelaSubmitting=true;
 try{
-var d=await api('/api/cartela/select',{method:'POST',body:JSON.stringify({cartela_no:Number(cartelaNo)})});
+var d=await api(withUidQuery('/api/cartela/select'),{method:'POST',body:JSON.stringify({cartela_no:Number(cartelaNo)})});
 if($('selectionMessage'))$('selectionMessage').textContent=d.message||('Cartela #'+cartelaNo+' selected');
-await refreshGame();
-await refreshWallet();
+await Promise.all([refreshGame(),refreshWallet()]);
 }catch(e){
 notify(e&&e.message?e.message:'Could not select cartela');
 }finally{
@@ -896,7 +912,7 @@ var box=$('historyList');
 if(!box)return;
 box.textContent='Loading…';
 try{
-var d=await api('/api/game/state');
+var d=await api(withUidQuery('/api/game/state'));
 var winners=Array.isArray(d.winners)?d.winners:[];
 box.innerHTML=winners.length?winners.map(function(w){
 return '<div class="list-item">🏆 Room #'+safe(w.room_id)+' — <b>'+safe(w.winner_name||'Player')+'</b> (Cartela #'+safe(w.cartela_no)+') won <b>'+money(w.prize_amount||0)+' ETB</b> <span class="small">'+safe(w.created_at||'')+'</span></div>';
@@ -1108,7 +1124,7 @@ copyText(TELEBIRR_NUMBER);
 break;
 case 'startPlayButton':
 unlockAudio();
-refreshGame().catch(function(){});
+Promise.all([refreshWallet(),refreshGame()]).catch(function(){});
 break;
 case 'testSoundButton':
 unlockAudio();
@@ -1121,7 +1137,7 @@ case 'savePhoneBtn':
 var phoneVal=($('playerPhone')?$('playerPhone').value:'').trim();
 if(!phoneVal){notify('Enter a phone number');break;}
 try{
-await api('/api/profile/phone',{method:'POST',body:JSON.stringify({phone:phoneVal})});
+await api(withUidQuery('/api/profile/phone'),{method:'POST',body:JSON.stringify({phone:phoneVal})});
 notify('Phone number saved | ስልክ ቁጥር ተቀምጧል');
 }catch(e){notify(e&&e.message?e.message:'Could not save phone');}
 break;
@@ -1203,8 +1219,7 @@ break;
 
 if($('playerName'))$('playerName').textContent='UI Active ✅ • እንኳን ደህና መጡ';
 setActiveNavTab('home');
-refreshGame().catch(function(){});
-refreshWallet().catch(function(){});
+Promise.all([refreshWallet(),refreshGame()]).catch(function(){});
 setInterval(renderCountdownLabels,1000);
 setInterval(function(){refreshGame().catch(function(){});},3000);
 })();
