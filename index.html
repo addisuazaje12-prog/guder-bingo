@@ -405,8 +405,12 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <datalist id="finderSourceOptions"></datalist>
 </div>
 <div>
-<label for="fAnnHandle">Observed Handle / Username</label>
+<label for="fAnnHandle">Winner Name / Handle</label>
 <input id="fAnnHandle" placeholder="e.g., @player_name or Winner Name">
+</div>
+<div>
+<label for="fAnnPhone">Phone Number | ስልክ ቁጥር</label>
+<input id="fAnnPhone" type="tel" placeholder="e.g., 0913706670">
 </div>
 </div>
 <div class="row">
@@ -431,8 +435,8 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <table>
 <thead>
 <tr>
-<th>Source</th><th>Winner / Handle</th><th>Prize / Info</th>
-<th>Type</th><th>Repeat Status</th><th>Review</th><th>Action</th>
+<th>Source</th><th>Winner / Phone</th><th>Prize / Info</th>
+<th>Type</th><th>Repeat Status</th><th>Review</th><th>Recorded</th>
 </tr>
 </thead>
 <tbody id="fAnnouncementsTable">
@@ -686,11 +690,11 @@ reportRuntimeError(msg);
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
 return {
-'&':'&amp;',
-'<':'&lt;',
-'>':'&gt;',
-'"':'&quot;',
-"'":'&#39;'
+'&':'&',
+'<':'<',
+'>':'>',
+'"':'"',
+"'":'''
 }[c];
 });
 }
@@ -1260,9 +1264,10 @@ $('fAnnouncementsTable').innerHTML=announcements.map(function(a){
 var isRep=Number(a.is_repeat_winner)===1||(Number(a.appearance_count)||1)>=2;
 var repBadge=isRep?'<span class="badge badge-repeat">Repeat ('+safe(a.appearance_count||2)+'x)</span>':'<span class="badge">1st Time</span>';
 var verBadge='<span class="badge badge-verified">'+safe(a.verification_status||'Observed')+'</span>';
+var phoneStr=a.phone?(' <span class="small">('+safe(a.phone)+')</span>'):'';
 return '<tr>'+
 '<td>'+safe(a.source_name)+'</td>'+
-'<td><b>'+safe(a.observed_handle)+'</b></td>'+
+'<td><b>'+safe(a.observed_handle)+'</b>'+phoneStr+'</td>'+
 '<td>'+safe(a.prize_text||'')+'</td>'+
 '<td>'+safe(a.source_mode||'Text')+'</td>'+
 '<td>'+repBadge+'</td>'+
@@ -1509,8 +1514,9 @@ notify(e&&e.message?e.message:'Failed to create campaign');
 if($('fAddAnnouncementBtn')){
 $('fAddAnnouncementBtn').addEventListener('click',async function(){
 var handle=($('fAnnHandle')?$('fAnnHandle').value:'').trim();
-if(!handle){
-notify('Enter observed winner handle or name');
+var phone=($('fAnnPhone')?$('fAnnPhone').value:'').trim();
+if(!handle&&!phone){
+notify('Enter winner name/handle or phone number');
 return;
 }
 try{
@@ -1518,7 +1524,8 @@ var d=await api(withPinQuery('/api/finder/announcements'),{
 method:'POST',
 body:JSON.stringify({
 source_name:($('fAnnSource')?$('fAnnSource').value:'').trim()||'Manual',
-observed_handle:handle,
+observed_handle:handle||phone,
+phone:phone,
 prize_text:($('fAnnPrize')?$('fAnnPrize').value:'').trim(),
 source_mode:($('fAnnMode')?$('fAnnMode').value:'Text'),
 post_link:($('fAnnLink')?$('fAnnLink').value:'').trim()
@@ -1526,6 +1533,7 @@ post_link:($('fAnnLink')?$('fAnnLink').value:'').trim()
 });
 if(d.finder)renderFinder(d.finder);
 if($('fAnnHandle'))$('fAnnHandle').value='';
+if($('fAnnPhone'))$('fAnnPhone').value='';
 if($('fAnnPrize'))$('fAnnPrize').value='';
 if($('fAnnLink'))$('fAnnLink').value='';
 notify('Public winner recorded');
