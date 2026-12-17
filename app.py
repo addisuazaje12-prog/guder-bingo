@@ -363,17 +363,146 @@ def require_manager():
     return None
 
 
+def is_authorized_bot_request():
+    if not BOT_API_SECRET:
+        return True
+    provided = (request.headers.get("X-Bot-Secret") or "").strip()
+    return provided == BOT_API_SECRET
+
+
 def extract_receipt_details(receipt_text):
-    text = receipt_text or ""
-    amt_match = re.search(r"(?:ETB|Birr)\s*([0-9]+(?:\.[0-9]{1,2})?)", text, re.IGNORECASE)
-    ref_match = re.search(
-        r"transaction\s*(?:number|id|ref)?\s*(?:is|:)?\s*([A-Z0-9]{6,20})",
+    text = re.sub(r"\s+", " ", (receipt_text or "").strip())
+
+    # Match "paid ETB 10.00" first, ignoring "current balance is ETB ..."
+    paid_match = re.search(
+        r"(?:paid|transferred|sent)\s*(?:of\s*)?(?:ETB|Birr)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)",
         text,
         re.IGNORECASE,
     )
-    amount = float(amt_match.group(1)) if amt_match else 0.0
+    if not paid_match:
+        paid_match = re.search(
+            r"(?:ETB|Birr)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?)",
+            text,
+            re.IGNORECASE,
+        )
+
+    # Match transaction number/ID or /receipt/<REF>
+    ref_match = re.search(
+        r"transaction\s*(?:number|id|ref)?\s*(?:is|:)?\s*([A-Z0-9]{6,25})",
+        text,
+        re.IGNORECASE,
+    )
+    if not ref_match:
+        ref_match = re.search(r"/receipt/([A-Z0-9]{6,25})", text, re.IGNORECASE)
+
+    amount = 0.0
+    if paid_match:
+        amount = float(paid_match.group(1).replace(",", ""))
+
     reference = ref_match.group(1).upper() if ref_match else ""
     return amount, reference
+
+
+def process_receipt_deposit(
+    player_id,
+    first_name,
+    phone_number,
+    receipt_text,
+    fallback_amount=None,
+):
+    player_id = str(player_id or "").strip()
+    if not player_id:
+        return False, "Player ID is required", 400
+
+    first_name = str(first_name or "Player").strip()[:100]
+    phone_number = str(phone_number or "").strip()
+    receipt_text = str(receipt_text or "").strip()
+
+    if not receipt_text:
+        return False, "Receipt text is required", 400
+
+    amount, reference = extract_receipt_details(receipt_text)
+    if amount <= 0:
+        amount = float(fallback_amount if fallback_amount is not None else CARTELA_STAKE)
+
+    with db_transaction() as conn:
+        player = ensure_player(conn, player_id, first_name)
+        saved_phone = phone_number or (player.get("phone_number") or "")
+        conn.execute(
+            """UPDATE players
+               SET phone_number = COALESCE(NULLIF(?, ''), phone_number),
+                   first_name = ?
+               WHERE telegram_id = ?""",
+            (phone_number, first_name or player["first_name"], player_id),
+        )
+        if phone_number:
+            conn.execute(
+                """INSERT INTO users(telegram_id, first_name, phone_number)
+                   VALUES(?,?,?)
+                   ON CONFLICT(telegram_id) DO UPDATE SET
+                       phone_number = COALESCE(NULLIF(excluded.phone_number, ''), users.phone_number)""",
+                (player_id, first_name or player["first_name"], phone_number),
+            )
+
+        if reference:
+            dup = conn.execute(
+                "SELECT deposit_id FROM deposits WHERE payer_reference = ?",
+                (reference,),
+            ).fetchone()
+            if dup:
+                return (
+                    False,
+                    {
+                        "error": "This transaction reference was already submitted.",
+                        "error_am": "ይህ የክፍያ ቁጥር ቀድሞ ተመዝግቧል።",
+                    },
+                    400,
+                )
+
+        ref_to_store = reference or f"RECEIPT-{int(time.time())}"
+        conn.execute(
+            """INSERT INTO deposits(
+                   telegram_id, amount, payer_phone, payer_reference,
+                   receipt_text, status, created_at
+               ) VALUES(?,?,?,?,?,?,?)""",
+            (
+                player_id,
+                amount,
+                saved_phone,
+                ref_to_store,
+                receipt_text,
+                "PROVISIONAL_CREDITED",
+                now_iso(),
+            ),
+        )
+        conn.execute(
+            "UPDATE players SET balance = balance + ? WHERE telegram_id = ?",
+            (amount, player_id),
+        )
+        conn.execute(
+            """INSERT INTO transactions(
+                   telegram_id, txn_type, amount, reference_id, created_at
+               ) VALUES(?,?,?,?,?)""",
+            (player_id, "PROVISIONAL_DEPOSIT", amount, ref_to_store, now_iso()),
+        )
+
+        updated = conn.execute(
+            "SELECT balance, phone_number FROM players WHERE telegram_id = ?",
+            (player_id,),
+        ).fetchone()
+
+        return (
+            True,
+            {
+                "success": True,
+                "can_play": float(updated["balance"]) >= CARTELA_STAKE,
+                "balance": float(updated["balance"]),
+                "phone_number": updated["phone_number"],
+                "amount_credited": amount,
+                "reference": ref_to_store,
+            },
+            200,
+        )
 
 
 def generate_cartela_matrix(cartela_no):
@@ -561,79 +690,45 @@ def api_submit_deposit_with_phone():
     user = authenticated_user()
     player_id = str(body.get("telegram_id") or (user["telegram_id"] if user else "") or get_player_id()).strip()
     first_name = str(body.get("first_name") or (user["first_name"] if user else "Player")).strip()[:100]
-    phone_number = str(body.get("phone_number") or "").strip()
+    phone_number = str(body.get("phone_number") or (user.get("phone_number") if user else "") or "").strip()
     receipt_text = str(body.get("receipt_text") or "").strip()
 
-    if not phone_number:
-        return jsonify(success=False, error="Telebirr phone number is required"), 400
-    if not receipt_text:
-        return jsonify(success=False, error="Receipt text is required"), 400
+    ok, payload, status_code = process_receipt_deposit(
+        player_id=player_id,
+        first_name=first_name,
+        phone_number=phone_number,
+        receipt_text=receipt_text,
+        fallback_amount=body.get("amount"),
+    )
+    if not ok:
+        if isinstance(payload, dict):
+            return jsonify(success=False, **payload), status_code
+        return jsonify(success=False, error=str(payload)), status_code
+    return jsonify(**payload), status_code
 
-    amount, reference = extract_receipt_details(receipt_text)
-    if amount <= 0:
-        amount = float(body.get("amount") or CARTELA_STAKE)
 
-    with db_transaction() as conn:
-        player = ensure_player(conn, player_id, first_name)
-        conn.execute(
-            "UPDATE players SET phone_number=?, first_name=? WHERE telegram_id=?",
-            (phone_number, first_name or player["first_name"], player_id),
-        )
-        if user:
-            conn.execute("UPDATE users SET phone_number=? WHERE telegram_id=?", (phone_number, player_id))
+@app.post("/api/bot/deposit")
+def api_bot_deposit():
+    if not is_authorized_bot_request():
+        return jsonify(success=False, error="Unauthorized bot secret"), 401
+    body = request.get_json(silent=True) or {}
+    player_id = str(body.get("telegram_id") or "").strip()
+    first_name = str(body.get("first_name") or "Player").strip()[:100]
+    phone_number = str(body.get("phone_number") or body.get("phone") or "").strip()
+    receipt_text = str(body.get("receipt_text") or body.get("text") or "").strip()
 
-        if reference:
-            dup = conn.execute(
-                "SELECT deposit_id FROM deposits WHERE payer_reference=?",
-                (reference,),
-            ).fetchone()
-            if dup:
-                return jsonify(
-                    success=False,
-                    error="This transaction reference was already submitted.",
-                    error_am="ይህ የክፍያ ቁጥር ቀድሞ ተመዝግቧል።",
-                ), 400
-
-        ref_to_store = reference or f"RECEIPT-{int(time.time())}"
-        conn.execute(
-            """INSERT INTO deposits(
-                   telegram_id, amount, payer_phone, payer_reference,
-                   receipt_text, status, created_at
-               ) VALUES(?,?,?,?,?,?,?)""",
-            (
-                player_id,
-                amount,
-                phone_number,
-                ref_to_store,
-                receipt_text,
-                "PROVISIONAL_CREDITED",
-                now_iso(),
-            ),
-        )
-        conn.execute(
-            "UPDATE players SET balance = balance + ? WHERE telegram_id=?",
-            (amount, player_id),
-        )
-        conn.execute(
-            """INSERT INTO transactions(
-                   telegram_id, txn_type, amount, reference_id, created_at
-               ) VALUES(?,?,?,?,?)""",
-            (player_id, "PROVISIONAL_DEPOSIT", amount, ref_to_store, now_iso()),
-        )
-
-        updated = conn.execute(
-            "SELECT balance, phone_number FROM players WHERE telegram_id=?",
-            (player_id,),
-        ).fetchone()
-
-        return jsonify(
-            success=True,
-            can_play=float(updated["balance"]) >= CARTELA_STAKE,
-            balance=float(updated["balance"]),
-            phone_number=updated["phone_number"],
-            amount_credited=amount,
-            reference=ref_to_store,
-        )
+    ok, payload, status_code = process_receipt_deposit(
+        player_id=player_id,
+        first_name=first_name,
+        phone_number=phone_number,
+        receipt_text=receipt_text,
+        fallback_amount=body.get("amount"),
+    )
+    if not ok:
+        if isinstance(payload, dict):
+            return jsonify(success=False, **payload), status_code
+        return jsonify(success=False, error=str(payload)), status_code
+    return jsonify(**payload), status_code
 
 
 @app.get("/api/game/state")
