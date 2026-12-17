@@ -1058,53 +1058,8 @@ if(btn){btn.disabled=false;btn.textContent=prevLabel;}
 }
 }
 
-document.addEventListener('click',async function(ev){
-var copyEl=ev.target.closest('[data-copy]');
-if(copyEl){
-copyText(copyEl.getAttribute('data-copy'));
-return;
-}
-
-var ftabBtn=ev.target.closest('[data-ftab]');
-if(ftabBtn){
-var tab=ftabBtn.getAttribute('data-ftab');
-var allSub=document.querySelectorAll('#finderSubtabs button');
-for(var i=0;i<allSub.length;i++)allSub[i].classList.toggle('active-subtab',allSub[i].getAttribute('data-ftab')===tab);
-['campaigns','winners','sources'].forEach(function(k){
-var el=$('ftab-'+k);
-if(el)el.classList.toggle('hidden',k!==tab);
-});
-return;
-}
-
-var cartelaBtn=ev.target.closest('[data-cartela]');
-if(cartelaBtn){
-var cNo=Number(cartelaBtn.getAttribute('data-cartela'));
-if(!cNo||cartelaBtn.classList.contains('taken')||cartelaBtn.classList.contains('mine'))return;
-if(walletBalance<MIN_STAKE){
-if($('lowBalance'))$('lowBalance').classList.remove('hidden');
-notify('Insufficient balance. Deposit at least '+MIN_STAKE+' ETB.');
-return;
-}
-selectCartela(cNo);
-return;
-}
-
-var pageBtn=ev.target.closest('[data-page]');
-if(pageBtn){
-showPage(pageBtn.getAttribute('data-page'));
-return;
-}
-
-var actionBtn=ev.target.closest('[data-action]');
-if(actionBtn&&actionBtn.getAttribute('data-action')==='invite'){
-inviteFriends();
-return;
-}
-
-var btn=ev.target.closest('button, #telebirrNumber');
-if(!btn)return;
-
+async function handleButtonAction(btn){
+if(!btn||!btn.id)return;
 switch(btn.id){
 case 'welcomeStartBtn':
 unlockAudio();
@@ -1215,7 +1170,89 @@ if(lastWinnerRoom!=null)dismissedWinnerRoom=lastWinnerRoom;
 if($('winnerScreen'))$('winnerScreen').classList.add('hidden');
 break;
 }
+}
+
+document.addEventListener('click',function(ev){
+var target=ev.target;
+if(!target||typeof target.closest!=='function')return;
+
+var copyEl=target.closest('[data-copy]');
+if(copyEl){
+copyText(copyEl.getAttribute('data-copy'));
+return;
+}
+
+var ftabBtn=target.closest('[data-ftab]');
+if(ftabBtn){
+var tab=ftabBtn.getAttribute('data-ftab');
+var allSub=document.querySelectorAll('#finderSubtabs button');
+for(var i=0;i<allSub.length;i++)allSub[i].classList.toggle('active-subtab',allSub[i].getAttribute('data-ftab')===tab);
+['campaigns','winners','sources'].forEach(function(k){
+var el=$('ftab-'+k);
+if(el)el.classList.toggle('hidden',k!==tab);
 });
+return;
+}
+
+var cartelaBtn=target.closest('[data-cartela]');
+if(cartelaBtn){
+var cNo=Number(cartelaBtn.getAttribute('data-cartela'));
+if(!cNo||cartelaBtn.classList.contains('taken')||cartelaBtn.classList.contains('mine'))return;
+if(walletBalance<MIN_STAKE){
+if($('lowBalance'))$('lowBalance').classList.remove('hidden');
+notify('Insufficient balance. Deposit at least '+MIN_STAKE+' ETB.');
+return;
+}
+selectCartela(cNo);
+return;
+}
+
+var pageBtn=target.closest('[data-page]');
+if(pageBtn){
+showPage(pageBtn.getAttribute('data-page'));
+return;
+}
+
+var actionBtn=target.closest('[data-action]');
+if(actionBtn&&actionBtn.getAttribute('data-action')==='invite'){
+inviteFriends();
+return;
+}
+
+var btn=target.closest('button, #telebirrNumber');
+if(btn){
+handleButtonAction(btn).catch(function(){});
+}
+});
+
+var directIds=[
+'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
+'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
+'testSoundButton','refreshWalletBtn','savePhoneBtn','managerLoginBtn',
+'managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
+'fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
+];
+directIds.forEach(function(id){
+var el=$(id);
+if(el){
+el.addEventListener('click',function(){
+handleButtonAction(el).catch(function(){});
+});
+}
+});
+
+document.querySelectorAll('.nav button[data-page]').forEach(function(btn){
+btn.addEventListener('click',function(){
+showPage(btn.getAttribute('data-page'));
+});
+});
+
+var inviteNavBtn=$('navInviteBtn');
+if(inviteNavBtn){
+inviteNavBtn.addEventListener('click',function(){
+inviteFriends();
+});
+}
 
 if($('playerName'))$('playerName').textContent='UI Active ✅ • እንኳን ደህና መጡ';
 setActiveNavTab('home');
