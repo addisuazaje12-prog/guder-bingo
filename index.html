@@ -585,7 +585,6 @@ hostName.indexOf('guder-bingo')!==-1?RENDER_API:RAILWAY_API
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MIN_STAKE=10;
-var DERASH_RATE=0.5;
 
 var game={};
 var walletBalance=0;
@@ -687,11 +686,11 @@ reportRuntimeError(msg);
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
 return {
-'&':'&',
-'<':'<',
-'>':'>',
-'"':'"',
-"'":'''
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
 }[c];
 });
 }
@@ -996,7 +995,6 @@ $('playerPhone').value=d.phone_number;
 return d;
 }catch(e){
 reportRuntimeError(e&&e.message?e.message:'Wallet refresh failed');
-throw e;
 }finally{
 walletRefreshBusy=false;
 if(btn)btn.disabled=false;
@@ -1030,13 +1028,7 @@ $('lastCall').textContent='Waiting for first number | በመጠበቅ ላይ';
 
 if($('calledBoard')){
 var calledSet=new Set(called.map(Number));
-var cols=[
-[],
-[],
-[],
-[],
-[]
-];
+var cols=[[],[],[],[],[]];
 for(var n=1;n<=75;n++){
 var cIdx=n<=15?0:(n<=30?1:(n<=45?2:(n<=60?3:4)));
 cols[cIdx].push(n);
@@ -1132,7 +1124,6 @@ processNewCalls(d.room_id,d.called_numbers||[]);
 return d;
 }catch(e){
 reportRuntimeError(e&&e.message?e.message:'Game sync error');
-throw e;
 }finally{
 gameRefreshBusy=false;
 }
