@@ -146,17 +146,18 @@ def _extract_amount_and_ref(text):
     if amount is None:
         amount_match = re.search(
             r"(?im)\b(?:transferred\s*amount|transaction\s*amount|payment\s*amount|amount\s*paid|paid\s*amount|amount|total)\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
-            r"(?i)(?:ETB|BIRR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
-            r"(?i)([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)\b",
+            r"(?:ETB|BIRR)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
+            r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)\b",
             cleaned_for_amount,
+            flags=re.IGNORECASE,
         )
         if amount_match:
             raw_amt = next((g for g in amount_match.groups() if g), None)
             amount = _parse_float(raw_amt)
 
     ref_match = re.search(
-        r"(?i)(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|"
-        r"(?i)(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9][A-Z0-9_./-]{2,49})",
+        r"(?i)(?:(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|"
+        r"(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9][A-Z0-9_./-]{2,49}))",
         text,
     )
     reference = None
@@ -230,7 +231,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "How to play Guder Bingo:\n"
         "1. Transfer via TeleBirr to " + TELEBIRR_NUMBER + ".\n"
-        "2. Paste your receipt text here, then enter your TeleBirr phone number.\n"
+        "2. Paste your receipt text here, then enter your Telebirr phone number.\n"
         "3. Open the Mini App, choose a cartela (1–800), and press BINGO when you complete a line.",
         reply_markup=main_keyboard(),
     )
@@ -242,6 +243,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     text = update.message.text.strip()
     user = update.effective_user
+    log.info("Incoming text from %s: %s", getattr(user, "id", None), text[:80])
+
     pending_receipt = context.user_data.get("pending_receipt")
 
     # Step 2: Player is entering their Telebirr phone number after sending receipt
@@ -371,6 +374,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
+    log.exception("Unhandled bot error: %s", context.error)
+    if isinstance(update, Update) and update.effective_message:
+        try:
+            await update.effective_message.reply_text(
+                "⚠️ Something went wrong while handling your message. Please try again.",
+                reply_markup=main_keyboard(),
+            )
+        except Exception:
+            pass
+
+
 def main():
     if not BOT_TOKEN:
         raise RuntimeError("BOT_TOKEN environment variable is required.")
@@ -379,6 +394,7 @@ def main():
     tg_app.add_handler(CommandHandler("start", start_cmd))
     tg_app.add_handler(CommandHandler("help", help_cmd))
     tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    tg_app.add_error_handler(error_handler)
 
     log.info("Starting Guder Bingo bot...")
     tg_app.run_polling(drop_pending_updates=True)
