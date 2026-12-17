@@ -622,12 +622,13 @@ try{tg.showAlert(msg);}catch(e){}
 }
 
 function safe(v){
+var apos='&'+'#'+39+';';
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
 if(c==='&')return '&';
 if(c==='<')return '<';
 if(c==='>')return '>';
 if(c==='"')return '"';
-return ''';
+return apos;
 });
 }
 
