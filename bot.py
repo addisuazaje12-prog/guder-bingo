@@ -3,6 +3,7 @@ import logging
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from telegram import (
     KeyboardButton,
@@ -22,7 +23,9 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("guder-bingo-bot")
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
-WEBAPP_URL = os.environ.get("WEBAPP_URL", "https://web-production-65e06d25.up.railway.app").strip()
+WEBAPP_URL = os.environ.get(
+    "WEBAPP_URL", "https://web-production-65e06d25.up.railway.app"
+).strip()
 API_BASE_URL = os.environ.get("API_BASE_URL", WEBAPP_URL).strip().rstrip("/")
 BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
 TELEBIRR_NUMBER = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
@@ -31,30 +34,46 @@ TELEBIRR_NUMBER = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
 def main_keyboard():
     return ReplyKeyboardMarkup(
         [
-            [KeyboardButton("🎮 Play Guder Bingo | ጨዋታ ጀምር", web_app=WebAppInfo(url=WEBAPP_URL))],
-            [KeyboardButton("💰 Deposit | ገንዘብ አስገባ"), KeyboardButton("💳 Balance | ሂሳብ")],
-            [KeyboardButton("👥 Invite Link | የመጋበዣ ሊንክ"), KeyboardButton("ℹ Help | እርዳታ")],
+            [
+                KeyboardButton(
+                    "🎮 Play Guder Bingo | ጨዋታ ጀምር",
+                    web_app=WebAppInfo(url=WEBAPP_URL),
+                )
+            ],
+            [
+                KeyboardButton("💰 Deposit | ገንዘብ አስገባ"),
+                KeyboardButton("💳 Balance | ሂሳብ"),
+            ],
+            [
+                KeyboardButton("👥 Invite Link | የመጋበዣ ሊንክ"),
+                KeyboardButton("ℹ Help | እርዳታ"),
+            ],
         ],
         resize_keyboard=True,
     )
 
 
+def _api_headers(extra=None):
+    headers = {"Content-Type": "application/json"}
+    if BOT_API_SECRET:
+        headers["X-Bot-Secret"] = BOT_API_SECRET
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def _get_json(path, params=None):
-    if not API_BASE_URL or not BOT_API_SECRET:
+    if not API_BASE_URL:
         return None
     query = ""
     if params:
-        qs = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None and v != ""})
+        qs = urllib.parse.urlencode(
+            {k: v for k, v in params.items() if v is not None and v != ""}
+        )
         if qs:
             query = f"?{qs}"
     url = f"{API_BASE_URL}{path}{query}"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "X-Bot-Secret": BOT_API_SECRET,
-        },
-        method="GET",
-    )
+    req = urllib.request.Request(url, headers=_api_headers(), method="GET")
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
@@ -62,7 +81,11 @@ def _get_json(path, params=None):
     except urllib.error.HTTPError as e:
         try:
             err_raw = e.read().decode("utf-8")
-            return json.loads(err_raw) if err_raw else {"success": False, "error": f"HTTP {e.code}"}
+            return (
+                json.loads(err_raw)
+                if err_raw
+                else {"success": False, "error": f"HTTP {e.code}"}
+            )
         except Exception:
             return {"success": False, "error": f"HTTP {e.code}"}
     except Exception:
@@ -71,19 +94,11 @@ def _get_json(path, params=None):
 
 
 def _post_api(path, payload):
-    if not API_BASE_URL or not BOT_API_SECRET:
+    if not API_BASE_URL:
         return None
     url = f"{API_BASE_URL}{path}"
     body = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=body,
-        headers={
-            "Content-Type": "application/json",
-            "X-Bot-Secret": BOT_API_SECRET,
-        },
-        method="POST",
-    )
+    req = urllib.request.Request(url, data=body, headers=_api_headers(), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             raw = resp.read().decode("utf-8")
@@ -91,7 +106,11 @@ def _post_api(path, payload):
     except urllib.error.HTTPError as e:
         try:
             err_raw = e.read().decode("utf-8")
-            return json.loads(err_raw) if err_raw else {"success": False, "error": f"HTTP {e.code}"}
+            return (
+                json.loads(err_raw)
+                if err_raw
+                else {"success": False, "error": f"HTTP {e.code}"}
+            )
         except Exception:
             return {"success": False, "error": f"HTTP {e.code}"}
     except Exception:
@@ -110,14 +129,12 @@ def _parse_float(raw_str):
 
 
 def _extract_amount_and_ref(text):
-    # Strip balance phrases first so "current balance is ETB 191.11" is not mistaken for the payment amount
     cleaned_for_amount = re.sub(
         r"(?i)\b(?:your\s+)?(?:current\s+|available\s+|new\s+)?balance(?:\s+is)?\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:ETB|BIRR|ብር))?",
         " ",
         text,
     )
 
-    # 1. Explicit directional TeleBirr phrasing ("received ETB 20.00", "transferred ETB ...", etc.)
     directional = re.search(
         r"(?is)\b(?:received|sent|transferred|paid|credited|debited)\s+"
         r"(?:an?\s+amount\s+of\s+)?(?:ETB|BIRR|ብር)\s*"
@@ -126,7 +143,6 @@ def _extract_amount_and_ref(text):
     )
     amount = _parse_float(directional.group(1)) if directional else None
 
-    # 2. Labeled amount fields or standalone ETB/Birr amounts outside balance text
     if amount is None:
         amount_match = re.search(
             r"(?im)\b(?:transferred\s*amount|transaction\s*amount|payment\s*amount|amount\s*paid|paid\s*amount|amount|total)\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)|"
@@ -138,7 +154,6 @@ def _extract_amount_and_ref(text):
             raw_amt = next((g for g in amount_match.groups() if g), None)
             amount = _parse_float(raw_amt)
 
-    # Extract transaction/receipt reference when present
     ref_match = re.search(
         r"(?i)(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|"
         r"(?i)(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9][A-Z0-9_./-]{2,49})",
@@ -162,6 +177,19 @@ def _looks_like_receipt_attempt(text):
     )
 
 
+def _normalize_phone(raw_text):
+    digits = re.sub(r"\D", "", raw_text or "")
+    if digits.startswith("251") and len(digits) == 12:
+        return "+" + digits
+    if digits.startswith("09") and len(digits) == 10:
+        return "+251" + digits[1:]
+    if digits.startswith("9") and len(digits) == 9:
+        return "+251" + digits
+    if len(digits) >= 9:
+        return digits
+    return ""
+
+
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     start_param = "_".join(context.args).strip() if context.args else ""
@@ -173,6 +201,7 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "event_type": "START",
                 "start_param": start_param,
                 "campaign_code": start_param,
+                "telegram_id": str(user.id),
                 "user_id": str(user.id),
                 "first_name": user.first_name or "",
                 "username": user.username or "",
@@ -192,14 +221,16 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         + TELEBIRR_NUMBER
         + "* ገንዘብ ያስተላልፉና የደረሰኙን ሙሉ ጽሑፍ እዚህ ይላኩ።"
     )
-    await update.message.reply_text(msg, reply_markup=main_keyboard(), parse_mode="Markdown")
+    await update.message.reply_text(
+        msg, reply_markup=main_keyboard(), parse_mode="Markdown"
+    )
 
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "How to play Guder Bingo:\n"
         "1. Transfer via TeleBirr to " + TELEBIRR_NUMBER + ".\n"
-        "2. Paste your receipt text here so your wallet credits immediately.\n"
+        "2. Paste your receipt text here, then enter your TeleBirr phone number.\n"
         "3. Open the Mini App, choose a cartela (1–800), and press BINGO when you complete a line.",
         reply_markup=main_keyboard(),
     )
@@ -211,6 +242,68 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     text = update.message.text.strip()
     user = update.effective_user
+    pending_receipt = context.user_data.get("pending_receipt")
+
+    # Step 2: Player is entering their Telebirr phone number after sending receipt
+    if pending_receipt and user:
+        normalized_phone = _normalize_phone(text)
+        if not normalized_phone:
+            await update.message.reply_text(
+                "Please enter a valid Telebirr phone number (e.g., `0913706670` or `+251913706670`).\n"
+                "እባክዎ ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ (ለምሳሌ `0913706670`)።",
+                reply_markup=main_keyboard(),
+                parse_mode="Markdown",
+            )
+            return
+
+        receipt_text = pending_receipt.get("receipt_text", "")
+        amount = pending_receipt.get("amount")
+        reference = pending_receipt.get("reference") or ""
+
+        res = _post_api(
+            "/api/bot/deposit",
+            {
+                "telegram_id": str(user.id),
+                "user_id": str(user.id),
+                "first_name": user.first_name or "Player",
+                "username": user.username or "",
+                "phone_number": normalized_phone,
+                "receipt_text": receipt_text,
+                "receipt": receipt_text,
+                "amount": amount,
+                "payer_reference": reference,
+            },
+        )
+        context.user_data.pop("pending_receipt", None)
+
+        if res and res.get("success"):
+            credited_amt = float(
+                res.get("amount_credited", res.get("amount", amount or 0.0))
+            )
+            credited_ref = res.get("reference") or reference or "VERIFIED"
+            bal = float(res.get("balance", 0.0))
+            await update.message.reply_text(
+                f"✅ *Deposit Credited & Game Unlocked | ገንዘብ ተጨምሯል*\n"
+                f"Phone: `{normalized_phone}`\n"
+                f"Amount: *{credited_amt:.2f} ETB*\n"
+                f"Reference: `{credited_ref}`\n"
+                f"New Balance: *{bal:.2f} ETB*\n\n"
+                "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below to play now!",
+                reply_markup=main_keyboard(),
+                parse_mode="Markdown",
+            )
+            return
+
+        err_msg = (
+            (res or {}).get("error_am")
+            or (res or {}).get("error")
+            or "Could not process deposit right now. Please try again."
+        )
+        await update.message.reply_text(
+            f"⚠️ {err_msg}",
+            reply_markup=main_keyboard(),
+        )
+        return
 
     if "Deposit" in text or "ገንዘብ" in text:
         await update.message.reply_text(
@@ -228,7 +321,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             res = _get_json("/api/wallet", {"telegram_id": str(user.id)})
             if res and res.get("success"):
                 bal = float(res.get("balance", 0.0))
-                bal_msg = f"💳 *Wallet Balance | የኪስ ቦርሳ ሂሳብ*\n\nCurrent Balance: *{bal:.2f} ETB*"
+                bal_msg = (
+                    f"💳 *Wallet Balance | የኪስ ቦርሳ ሂሳብ*\n\n"
+                    f"Current Balance: *{bal:.2f} ETB*"
+                )
         await update.message.reply_text(
             bal_msg,
             reply_markup=main_keyboard(),
@@ -251,41 +347,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await help_cmd(update, context)
         return
 
+    # Step 1: Receipt received -> save in user_data and ask for Telebirr phone number
     amount, reference = _extract_amount_and_ref(text)
     if user and (amount is not None or _looks_like_receipt_attempt(text)):
-        res = _post_api(
-            "/api/bot/deposit",
-            {
-                "user_id": str(user.id),
-                "first_name": user.first_name or "",
-                "username": user.username or "",
-                "receipt": text,
-                "amount": amount,
-                "payer_reference": reference or "",
-            },
+        context.user_data["pending_receipt"] = {
+            "receipt_text": text,
+            "amount": amount,
+            "reference": reference or "",
+        }
+        await update.message.reply_text(
+            "📩 *Receipt Received | ደረሰኝ ደርሷል*\n\n"
+            "Now please write your *TeleBirr account phone number* (e.g., `0913706670`) to save it and automatically unlock the game.\n"
+            "እባክዎ የ*ቴሌብር አካውንት ስልክ ቁጥርዎን* ይጻፉ (ለምሳሌ `0913706670`)።",
+            reply_markup=main_keyboard(),
+            parse_mode="Markdown",
         )
-        if res and res.get("success"):
-            credited_amt = float(res.get("amount", amount or 0.0))
-            credited_ref = res.get("reference") or reference or "VERIFIED"
-            bal = float(res.get("balance", 0.0))
-            await update.message.reply_text(
-                f"✅ *Deposit Credited | ገንዘብ ተጨምሯል*\n"
-                f"Amount: *{credited_amt:.2f} ETB*\n"
-                f"Reference: `{credited_ref}`\n"
-                f"New Balance: *{bal:.2f} ETB*",
-                reply_markup=main_keyboard(),
-                parse_mode="Markdown",
-            )
-            return
-        if res and res.get("error"):
-            await update.message.reply_text(
-                f"⚠️ {res.get('error')}",
-                reply_markup=main_keyboard(),
-            )
-            return
+        return
 
     await update.message.reply_text(
-        "Use *Play Guder Bingo* to join the live round, or paste a TeleBirr receipt text to credit your wallet.",
+        "Use *Play Guder Bingo* to join the live round, or paste a TeleBirr receipt text to start a deposit.",
         reply_markup=main_keyboard(),
         parse_mode="Markdown",
     )
