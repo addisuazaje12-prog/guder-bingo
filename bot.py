@@ -31,13 +31,17 @@ BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
 TELEBIRR_NUMBER = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
 
 
-def main_keyboard():
+def build_keyboard(user_id=None):
+    base_url = WEBAPP_URL
+    if user_id:
+        sep = "&" if "?" in base_url else "?"
+        base_url = f"{base_url}{sep}uid={user_id}"
     return ReplyKeyboardMarkup(
         [
             [
                 KeyboardButton(
                     "🎮 Play Guder Bingo | ጨዋታ ጀምር",
-                    web_app=WebAppInfo(url=WEBAPP_URL),
+                    web_app=WebAppInfo(url=base_url),
                 )
             ],
             [
@@ -223,17 +227,20 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         + "* ገንዘብ ያስተላልፉና የደረሰኙን ሙሉ ጽሑፍ እዚህ ይላኩ።"
     )
     await update.message.reply_text(
-        msg, reply_markup=main_keyboard(), parse_mode="Markdown"
+        msg,
+        reply_markup=build_keyboard(user.id if user else None),
+        parse_mode="Markdown",
     )
 
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
     await update.message.reply_text(
         "How to play Guder Bingo:\n"
         "1. Transfer via TeleBirr to " + TELEBIRR_NUMBER + ".\n"
-        "2. Paste your receipt text here, then enter your Telebirr phone number.\n"
+        "2. Paste your receipt text here, then enter your TeleBirr phone number.\n"
         "3. Open the Mini App, choose a cartela (1–800), and press BINGO when you complete a line.",
-        reply_markup=main_keyboard(),
+        reply_markup=build_keyboard(user.id if user else None),
     )
 
 
@@ -243,18 +250,19 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     text = update.message.text.strip()
     user = update.effective_user
-    log.info("Incoming text from %s: %s", getattr(user, "id", None), text[:80])
+    uid_str = str(user.id) if user else None
+    kb = build_keyboard(user.id if user else None)
+    log.info("Incoming text from %s: %s", uid_str, text[:80])
 
     pending_receipt = context.user_data.get("pending_receipt")
 
-    # Step 2: Player is entering their Telebirr phone number after sending receipt
     if pending_receipt and user:
         normalized_phone = _normalize_phone(text)
         if not normalized_phone:
             await update.message.reply_text(
                 "Please enter a valid Telebirr phone number (e.g., `0913706670` or `+251913706670`).\n"
                 "እባክዎ ትክክለኛ የቴሌብር ስልክ ቁጥር ያስገቡ (ለምሳሌ `0913706670`)።",
-                reply_markup=main_keyboard(),
+                reply_markup=kb,
                 parse_mode="Markdown",
             )
             return
@@ -266,8 +274,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         res = _post_api(
             "/api/bot/deposit",
             {
-                "telegram_id": str(user.id),
-                "user_id": str(user.id),
+                "telegram_id": uid_str,
+                "user_id": uid_str,
                 "first_name": user.first_name or "Player",
                 "username": user.username or "",
                 "phone_number": normalized_phone,
@@ -291,8 +299,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Amount: *{credited_amt:.2f} ETB*\n"
                 f"Reference: `{credited_ref}`\n"
                 f"New Balance: *{bal:.2f} ETB*\n\n"
-                "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below to play now!",
-                reply_markup=main_keyboard(),
+                "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below to select your cartela now!",
+                reply_markup=kb,
                 parse_mode="Markdown",
             )
             return
@@ -304,7 +312,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await update.message.reply_text(
             f"⚠️ {err_msg}",
-            reply_markup=main_keyboard(),
+            reply_markup=kb,
         )
         return
 
@@ -313,7 +321,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"💰 *TeleBirr Deposit | በቴሌብር ማስገቢያ*\n\n"
             f"Number / ቁጥር: `{TELEBIRR_NUMBER}`\n\n"
             "Send your payment and paste the *complete receipt text* (including amount and transaction ID/reference) in this chat.",
-            reply_markup=main_keyboard(),
+            reply_markup=kb,
             parse_mode="Markdown",
         )
         return
@@ -321,7 +329,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if "Balance" in text or "ሂሳብ" in text:
         bal_msg = "💳 Use *Play Guder Bingo* to view your live wallet balance."
         if user:
-            res = _get_json("/api/wallet", {"telegram_id": str(user.id)})
+            res = _get_json("/api/wallet", {"uid": uid_str, "telegram_id": uid_str})
             if res and res.get("success"):
                 bal = float(res.get("balance", 0.0))
                 bal_msg = (
@@ -330,7 +338,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
         await update.message.reply_text(
             bal_msg,
-            reply_markup=main_keyboard(),
+            reply_markup=kb,
             parse_mode="Markdown",
         )
         return
@@ -341,7 +349,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         invite_url = f"https://t.me/{bot_username}?start={ref_code}"
         await update.message.reply_text(
             f"👥 *Invite Friends | ጓደኞችን ይጋብዙ*\n\nYour referral link:\n{invite_url}",
-            reply_markup=main_keyboard(),
+            reply_markup=kb,
             parse_mode="Markdown",
         )
         return
@@ -350,7 +358,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await help_cmd(update, context)
         return
 
-    # Step 1: Receipt received -> save in user_data and ask for Telebirr phone number
     amount, reference = _extract_amount_and_ref(text)
     if user and (amount is not None or _looks_like_receipt_attempt(text)):
         context.user_data["pending_receipt"] = {
@@ -362,14 +369,14 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "📩 *Receipt Received | ደረሰኝ ደርሷል*\n\n"
             "Now please write your *TeleBirr account phone number* (e.g., `0913706670`) to save it and automatically unlock the game.\n"
             "እባክዎ የ*ቴሌብር አካውንት ስልክ ቁጥርዎን* ይጻፉ (ለምሳሌ `0913706670`)።",
-            reply_markup=main_keyboard(),
+            reply_markup=kb,
             parse_mode="Markdown",
         )
         return
 
     await update.message.reply_text(
         "Use *Play Guder Bingo* to join the live round, or paste a TeleBirr receipt text to start a deposit.",
-        reply_markup=main_keyboard(),
+        reply_markup=kb,
         parse_mode="Markdown",
     )
 
@@ -378,9 +385,10 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     log.exception("Unhandled bot error: %s", context.error)
     if isinstance(update, Update) and update.effective_message:
         try:
+            u = update.effective_user
             await update.effective_message.reply_text(
                 "⚠️ Something went wrong while handling your message. Please try again.",
-                reply_markup=main_keyboard(),
+                reply_markup=build_keyboard(u.id if u else None),
             )
         except Exception:
             pass
