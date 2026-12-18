@@ -142,6 +142,14 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 .nav button{font-size:10px;padding:10px 2px}
 #myCard.playing-cartela{min-height:390px}
 .card div{padding:16px 2px;min-height:56px;font-size:15px}
+#fAnnouncementsTable,#fAnnouncementsTable~thead,
+.winners-table{min-width:0}
+.winners-table th:nth-child(4),
+.winners-table td:nth-child(4),
+.winners-table th:nth-child(6),
+.winners-table td:nth-child(6),
+.winners-table th:nth-child(7),
+.winners-table td:nth-child(7){display:none}
 }
 </style>
 </head>
@@ -330,7 +338,7 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <thead>
 <tr>
 <th>Code</th><th>Target / Source</th><th>Guder Bingo Invite Link</th>
-<th>Invites</th><th>Regs</th><th>1st Deposit</th><th>1st Game</th><th>Returning</th><th>Copy</th>
+<th>Invites</th><th>Regs</th><th>1st Deposit</th><th>1st Game</th><th>Returning</th><th>Capture / Copy</th>
 </tr>
 </thead>
 <tbody id="fCampaignsTable">
@@ -356,6 +364,15 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 </div>
 
 <div id="ftab-winners" class="hidden">
+<h3>Quick Capture from 35 Links (Paste Text / OCR)</h3>
+<label for="fLinkPreset">Select Outreach Link (1–35)</label>
+<select id="fLinkPreset">
+<option value="">-- Choose a link to prefill source & post URL --</option>
+</select>
+<label for="fRawExtract">Paste Winner Post / OCR Text</label>
+<textarea id="fRawExtract" rows="3" placeholder="Paste announcement text containing @handle, winner name, 09.../07.../251... phone, or cartela/prize..."></textarea>
+<button type="button" id="fExtractAndRecordBtn" class="secondary full">⚡ Extract & Record Winners | አውጣና መዝግብ</button>
+
 <h3>Log Public Winner Announcement (Text / OCR)</h3>
 <div class="row">
 <div>
@@ -389,9 +406,9 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <input id="fAnnLink" placeholder="https://t.me/...">
 <button type="button" id="fAddAnnouncementBtn" class="full">+ Record Public Winner | አሸናፊ መዝግብ</button>
 
-<h3>Observed Public Winners & Repeat Frequency</h3>
+<h3>Observed Public Winners & Repeat Frequency (Deduplicated)</h3>
 <div class="table-wrap">
-<table>
+<table class="winners-table">
 <thead>
 <tr>
 <th>Source</th><th>Winner / Phone</th><th>Prize / Info</th>
@@ -561,6 +578,7 @@ var gameRefreshBusy=false;
 var timerAnchorSec=0;
 var timerAnchorPerf=0;
 var timerRoomKey='';
+var cachedCampaigns=[];
 
 function normalizePinValue(val){return String(val==null?'':val).trim();}
 
@@ -632,6 +650,67 @@ return apos;
 });
 }
 
+function normalizePhone(raw){
+var digits=String(raw||'').replace(/\D/g,'');
+if(digits.indexOf('251')===0&&digits.length===12)return '0'+digits.slice(3);
+return digits;
+}
+
+function normalizeHandle(raw){
+return String(raw||'').trim().toLowerCase().replace(/^@/,'').replace(/\s+/g,' ');
+}
+
+function deduplicateAnnouncements(list){
+var map=new Map();
+(Array.isArray(list)?list:[]).forEach(function(item){
+var phoneNorm=normalizePhone(item.phone||'');
+var handleNorm=normalizeHandle(item.observed_handle||'');
+var key=phoneNorm||(handleNorm+'|'+normalizeHandle(item.source_name||''));
+if(!key)return;
+if(!map.has(key)){
+map.set(key,Object.assign({},item,{
+appearance_count:Math.max(1,Number(item.appearance_count)||1),
+sources_seen:[item.source_name].filter(Boolean)
+}));
+}else{
+var existing=map.get(key);
+var extraCount=Math.max(1,Number(item.appearance_count)||1);
+existing.appearance_count=Math.max(existing.appearance_count,extraCount)+1;
+existing.is_repeat_winner=1;
+if(!existing.phone&&item.phone)existing.phone=item.phone;
+if(item.source_name&&existing.sources_seen.indexOf(item.source_name)===-1){
+existing.sources_seen.push(item.source_name);
+}
+}
+});
+return Array.from(map.values()).map(function(entry){
+entry.is_repeat_winner=(Number(entry.is_repeat_winner)===1||entry.appearance_count>=2)?1:0;
+return entry;
+});
+}
+
+function extractCandidatesFromText(rawText,sourceName,postLink,mode){
+var lines=String(rawText||'').split(/\r?\n/).map(function(l){return l.trim();}).filter(Boolean);
+var candidates=[];
+lines.forEach(function(line){
+var phoneMatch=line.match(/(?:\+?251|0)?[79]\d{8}/);
+var handleMatch=line.match(/@[A-Za-z0-9_]{2,}/);
+var prizeMatch=line.match(/(?:cartela\s*#?\s*\d+|ETB|ብር)/i);
+var phone=phoneMatch?normalizePhone(phoneMatch[0]):'';
+var handle=handleMatch?handleMatch[0]:line.replace(/(?:\+?251|0)?[79]\d{8}/,'').split(/[•|-]/)[0].trim();
+if(!handle&&!phone)return;
+candidates.push({
+source_name:sourceName||'35-Link Capture',
+observed_handle:handle||phone,
+phone:phone,
+prize_text:prizeMatch?line.slice(0,80):'',
+source_mode:mode||'Text',
+post_link:postLink||''
+});
+});
+return candidates;
+}
+
 function setActiveNavTab(name){
 var btns=document.querySelectorAll('.nav button');
 for(var i=0;i<btns.length;i++){
@@ -639,6 +718,15 @@ var btn=btns[i];
 var targetPage=btn.getAttribute('data-page');
 btn.classList.toggle('active-tab',Boolean(targetPage&&targetPage===name));
 }
+}
+
+function switchFinderTab(tab){
+var allSub=document.querySelectorAll('#finderSubtabs button');
+for(var i=0;i<allSub.length;i++)allSub[i].classList.toggle('active-subtab',allSub[i].getAttribute('data-ftab')===tab);
+['campaigns','winners','sources'].forEach(function(k){
+var el=$('ftab-'+k);
+if(el)el.classList.toggle('hidden',k!==tab);
+});
 }
 
 function showPage(name){
@@ -939,9 +1027,10 @@ function renderFinder(finder){
 var f=finder||{};
 var sources=Array.isArray(f.sources)?f.sources:[];
 var campaigns=Array.isArray(f.campaigns)?f.campaigns:[];
-var announcements=Array.isArray(f.announcements)?f.announcements:[];
+cachedCampaigns=campaigns;
+var announcements=deduplicateAnnouncements(Array.isArray(f.announcements)?f.announcements:[]);
 var referrals=Array.isArray(f.referrals)?f.referrals:[];
-var repeatWinners=Array.isArray(f.repeat_winners)?f.repeat_winners:announcements.filter(function(a){return Number(a.is_repeat_winner)===1;});
+var repeatWinners=announcements.filter(function(a){return Number(a.is_repeat_winner)===1||(Number(a.appearance_count)||1)>=2;});
 
 if($('fSourcesCount'))$('fSourcesCount').textContent=String(sources.length);
 if($('fWinnersCount'))$('fWinnersCount').textContent=String(announcements.length);
@@ -956,10 +1045,22 @@ if($('finderSourceOptions')){
 $('finderSourceOptions').innerHTML=sources.map(function(s){return '<option value="'+safe(s.name)+'"></option>';}).join('');
 }
 
+if($('fLinkPreset')){
+var currentPreset=$('fLinkPreset').value;
+$('fLinkPreset').innerHTML='<option value="">-- Choose a link (1–'+campaigns.length+') to prefill source & URL --</option>'+
+campaigns.map(function(c,idx){
+var code=c.campaign_code||('link_'+(idx+1));
+var title=c.title||code;
+var link=c.invite_link||(BOT+'?start='+encodeURIComponent(code));
+return '<option value="'+safe(code)+'" data-link="'+safe(link)+'" data-title="'+safe(title)+'">#'+(idx+1)+' '+safe(title)+' ('+safe(code)+')</option>';
+}).join('');
+if(currentPreset)$('fLinkPreset').value=currentPreset;
+}
+
 if($('fCampaignsTable')){
-$('fCampaignsTable').innerHTML=campaigns.length?campaigns.map(function(c){
+$('fCampaignsTable').innerHTML=campaigns.length?campaigns.map(function(c,idx){
 var link=c.invite_link||(BOT+'?start='+encodeURIComponent(c.campaign_code||''));
-return '<tr><td><b>'+safe(c.campaign_code)+'</b></td><td>'+safe(c.title)+'</td><td>'+safe(link)+'</td><td>'+compactNum(c.clicks_count||0)+'</td><td>'+compactNum(c.registrations_count||0)+'</td><td>'+compactNum(c.first_deposits_count||0)+'</td><td>'+compactNum(c.first_games_count||0)+'</td><td>'+compactNum(c.returning_players_count||0)+'</td><td><button type="button" class="secondary" data-copy="'+safe(link)+'">Copy</button></td></tr>';
+return '<tr><td><b>'+safe(c.campaign_code)+'</b></td><td>'+safe(c.title)+'</td><td>'+safe(link)+'</td><td>'+compactNum(c.clicks_count||0)+'</td><td>'+compactNum(c.registrations_count||0)+'</td><td>'+compactNum(c.first_deposits_count||0)+'</td><td>'+compactNum(c.first_games_count||0)+'</td><td>'+compactNum(c.returning_players_count||0)+'</td><td><button type="button" class="secondary" data-capture-idx="'+idx+'">Capture</button> <button type="button" class="secondary" data-copy="'+safe(link)+'">Copy</button></td></tr>';
 }).join(''):'<tr><td colspan="9">No campaigns seeded yet.</td></tr>';
 }
 
@@ -971,11 +1072,13 @@ return '<tr><td>'+safe(r.invitee_name||r.invitee_telegram_id)+'</td><td>'+safe(r
 
 if($('fAnnouncementsTable')){
 $('fAnnouncementsTable').innerHTML=announcements.length?announcements.map(function(a){
-var isRep=Number(a.is_repeat_winner)===1||(Number(a.appearance_count)||1)>=2;
-var repBadge=isRep?'<span class="badge badge-repeat">Repeat ('+safe(a.appearance_count||2)+'x)</span>':'<span class="badge">1st Time</span>';
+var count=Number(a.appearance_count)||1;
+var isRep=Number(a.is_repeat_winner)===1||count>=2;
+var repBadge=isRep?'<span class="badge badge-repeat">Repeat ('+safe(count)+'x)</span>':'<span class="badge">1st Time</span>';
 var verBadge='<span class="badge badge-verified">'+safe(a.verification_status||'Observed')+'</span>';
 var phoneStr=a.phone?(' <span class="small">('+safe(a.phone)+')</span>'):'';
-return '<tr><td>'+safe(a.source_name)+'</td><td><b>'+safe(a.observed_handle)+'</b>'+phoneStr+'</td><td>'+safe(a.prize_text||'')+'</td><td>'+safe(a.source_mode||'Text')+'</td><td>'+repBadge+'</td><td>'+verBadge+'</td><td>'+safe(a.created_at||'')+'</td></tr>';
+var srcLabel=Array.isArray(a.sources_seen)&&a.sources_seen.length>1?a.sources_seen.join(', '):(a.source_name||'');
+return '<tr><td>'+safe(srcLabel)+'</td><td><b>'+safe(a.observed_handle)+'</b>'+phoneStr+'</td><td>'+safe(a.prize_text||'')+'</td><td>'+safe(a.source_mode||'Text')+'</td><td>'+repBadge+'</td><td>'+verBadge+'</td><td>'+safe(a.created_at||'')+'</td></tr>';
 }).join(''):'<tr><td colspan="7">No public winner announcements recorded yet.</td></tr>';
 }
 
@@ -1129,9 +1232,29 @@ if($('fCampTitle'))$('fCampTitle').value='';
 notify('Campaign link created');
 }catch(e){notify(e&&e.message?e.message:'Failed to create campaign');}
 break;
+case 'fExtractAndRecordBtn':
+var rawText=($('fRawExtract')?$('fRawExtract').value:'').trim();
+if(!rawText){notify('Paste winner text or OCR lines first');break;}
+var srcName=($('fAnnSource')?$('fAnnSource').value:'').trim()||($('fLinkPreset')?$('fLinkPreset').value:'')||'35-Link Capture';
+var modeVal=($('fAnnMode')?$('fAnnMode').value:'Text');
+var linkVal=($('fAnnLink')?$('fAnnLink').value:'').trim();
+var items=extractCandidatesFromText(rawText,srcName,linkVal,modeVal);
+if(!items.length){notify('No winner name/handle or phone number detected');break;}
+try{
+var latestFinder=null;
+for(var i=0;i<items.length;i++){
+var resp=await api(withPinQuery('/api/finder/announcements'),{method:'POST',body:JSON.stringify(items[i])});
+if(resp.finder)latestFinder=resp.finder;
+}
+if(latestFinder)renderFinder(latestFinder);
+else await loadManager();
+if($('fRawExtract'))$('fRawExtract').value='';
+notify('Extracted & recorded '+items.length+' winner entry(s)');
+}catch(e){notify(e&&e.message?e.message:'Failed to record extracted winners');}
+break;
 case 'fAddAnnouncementBtn':
 var handle=($('fAnnHandle')?$('fAnnHandle').value:'').trim();
-var phone=($('fAnnPhone')?$('fAnnPhone').value:'').trim();
+var phone=normalizePhone($('fAnnPhone')?$('fAnnPhone').value:'');
 if(!handle&&!phone){notify('Enter winner name/handle or phone number');break;}
 try{
 var d2=await api(withPinQuery('/api/finder/announcements'),{
@@ -1177,9 +1300,39 @@ break;
 }
 }
 
+var presetEl=$('fLinkPreset');
+if(presetEl){
+presetEl.addEventListener('change',function(){
+var opt=presetEl.options[presetEl.selectedIndex];
+if(!opt||!opt.value)return;
+var title=opt.getAttribute('data-title')||opt.value;
+var link=opt.getAttribute('data-link')||'';
+if($('fAnnSource'))$('fAnnSource').value=title;
+if($('fAnnLink')&&link)$('fAnnLink').value=link;
+});
+}
+
 document.addEventListener('click',function(ev){
 var target=ev.target;
 if(!target||typeof target.closest!=='function')return;
+
+var captureEl=target.closest('[data-capture-idx]');
+if(captureEl){
+var idx=Number(captureEl.getAttribute('data-capture-idx'));
+var camp=cachedCampaigns[idx];
+if(camp){
+var code=camp.campaign_code||('link_'+(idx+1));
+var title=camp.title||code;
+var link=camp.invite_link||(BOT+'?start='+encodeURIComponent(code));
+if($('fLinkPreset'))$('fLinkPreset').value=code;
+if($('fAnnSource'))$('fAnnSource').value=title;
+if($('fAnnLink'))$('fAnnLink').value=link;
+switchFinderTab('winners');
+if($('fAnnHandle'))$('fAnnHandle').focus();
+notify('Ready to capture winner from '+title);
+}
+return;
+}
 
 var copyEl=target.closest('[data-copy]');
 if(copyEl){
@@ -1189,13 +1342,7 @@ return;
 
 var ftabBtn=target.closest('[data-ftab]');
 if(ftabBtn){
-var tab=ftabBtn.getAttribute('data-ftab');
-var allSub=document.querySelectorAll('#finderSubtabs button');
-for(var i=0;i<allSub.length;i++)allSub[i].classList.toggle('active-subtab',allSub[i].getAttribute('data-ftab')===tab);
-['campaigns','winners','sources'].forEach(function(k){
-var el=$('ftab-'+k);
-if(el)el.classList.toggle('hidden',k!==tab);
-});
+switchFinderTab(ftabBtn.getAttribute('data-ftab'));
 return;
 }
 
@@ -1235,7 +1382,7 @@ var directIds=[
 'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
 'testSoundButton','refreshWalletBtn','savePhoneBtn','managerLoginBtn',
 'managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
-'fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
+'fExtractAndRecordBtn','fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
 ];
 directIds.forEach(function(id){
 var el=$(id);
