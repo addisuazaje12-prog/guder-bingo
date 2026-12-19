@@ -663,6 +663,7 @@ function compactNum(n){var v=Number(n);if(!Number.isFinite(v))return '0';return 
 
 function notify(msg){
 showBanner(msg,false);
+if(Date.now()<winnerHoldUntil)return;
 if(tg&&typeof tg.showAlert==='function'){
 try{tg.showAlert(msg);}catch(e){}
 }
@@ -857,12 +858,12 @@ osc.type='triangle';
 osc.frequency.value=freq;
 var start=winnerAudioCtx.currentTime+idx*0.14;
 gain.gain.setValueAtTime(0.001,start);
-gain.gain.exponentialRampToValueAtTime(0.2,start+0.03);
-gain.gain.exponentialRampToValueAtTime(0.001,start+0.44);
+gain.gain.exponentialRampToValueAtTime(0.22,start+0.03);
+gain.gain.exponentialRampToValueAtTime(0.001,start+0.48);
 osc.connect(gain);
 gain.connect(winnerAudioCtx.destination);
 osc.start(start);
-osc.stop(start+0.46);
+osc.stop(start+0.5);
 });
 return true;
 }catch(e){return false;}
@@ -879,7 +880,7 @@ if(window.speechSynthesis&&typeof SpeechSynthesisUtterance==='function'){
 window.speechSynthesis.cancel();
 var u=new SpeechSynthesisUtterance('ቢንጎ! አሸናፊ ተረጋግጧል!');
 u.lang='am-ET';
-u.rate=0.92;
+u.rate=0.9;
 u.pitch=1.05;
 u.onstart=function(){
 setWinnerAudioStatus('🔊 የአሸናፊ ድምፅ (TTS): ቢንጎ! አሸናፊ ተረጋግጧል!');
@@ -977,8 +978,8 @@ if($('winnerName'))$('winnerName').textContent='🏆 '+nameText;
 if($('winnerPrize'))$('winnerPrize').textContent='BINGO • ቢንጎ! '+(cartelaText?('• '+cartelaText+' '):'')+'• '+prizeText;
 if($('winnerCard'))$('winnerCard').innerHTML='<div class="status good" style="margin-top:8px"><b>BINGO | ቢንጎ</b> — Room #'+(roomId!=null?roomId:'--')+'</div>';
 
-screen.classList.remove('hidden');
 winnerHoldUntil=Date.now()+WINNER_HOLD_MS;
+screen.classList.remove('hidden');
 playWinnerBingoSound();
 
 if(winnerCountdownTimer)clearInterval(winnerCountdownTimer);
@@ -1015,8 +1016,8 @@ lastWinnerSig=sig;
 announcedWinnerSigs.add(sig);
 dismissedWinnerSig='';
 showWinnerHoldModal(wObj,roomId);
-notify(d.message||'🎉 BINGO verified! Showing BINGO for 4 seconds.');
-await refreshWallet();
+showBanner(d.message||'🎉 BINGO verified! Showing Amharic sound for 4 seconds.',false);
+refreshWallet().catch(function(){});
 }catch(e){
 notify(e&&e.message?e.message:'Could not verify BINGO claim');
 }finally{
