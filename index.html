@@ -75,9 +75,10 @@ font-weight:900;letter-spacing:1px;user-select:all;-webkit-user-select:all;curso
 .card-letters{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px}
 .card-letters div{background:#ffb900;color:#182033;text-align:center;font-weight:900;padding:8px 2px;border-radius:6px;font-size:13px}
 .card{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:6px;flex:1}
-.card div{background:white;color:#222;text-align:center;padding:16px 2px;min-height:54px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:15px;font-weight:800}
-.card .free{background:#ffb900;color:#172033;font-size:12px;font-weight:900}
-.card .hit{background:#19b72c;color:white}
+.card div{background:white;color:#222;text-align:center;padding:16px 2px;min-height:54px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:15px;font-weight:800;cursor:pointer;user-select:none;-webkit-user-select:none}
+.card .free{background:#ffb900;color:#172033;font-size:12px;font-weight:900;cursor:default}
+.card div.daubed{background:#19b72c;color:white}
+.card div.callable-hint{box-shadow:inset 0 0 0 2px #ffb900}
 input,textarea,select{width:100%;padding:11px;border-radius:8px;border:1px solid var(--line);background:#111a30;color:white;margin:6px 0 10px;font-size:14px}
 label{font-size:12px;color:var(--muted)}
 .list-item{padding:9px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.5}
@@ -579,6 +580,10 @@ var timerAnchorSec=0;
 var timerAnchorPerf=0;
 var timerRoomKey='';
 var cachedCampaigns=[];
+var daubedCells=new Set();
+var daubedRoomKey='';
+var claimedRooms=new Set();
+var claimSubmitting=false;
 
 function normalizePinValue(val){return String(val==null?'':val).trim();}
 
@@ -709,6 +714,107 @@ post_link:postLink||''
 });
 });
 return candidates;
+}
+
+function getDaubStorageKey(roomId,cartelaNo){
+return 'guder_daub_'+String(roomId||'0')+'_'+String(cartelaNo||'0');
+}
+
+function syncDaubStateForRoom(roomId,cartelaNo){
+var key=getDaubStorageKey(roomId,cartelaNo);
+if(key===daubedRoomKey)return;
+daubedRoomKey=key;
+daubedCells=new Set();
+try{
+var saved=JSON.parse(localStorage.getItem(key)||'[]');
+if(Array.isArray(saved)){
+saved.forEach(function(cellKey){daubedCells.add(String(cellKey));});
+}
+}catch(e){}
+}
+
+function saveDaubState(){
+if(!daubedRoomKey)return;
+try{
+localStorage.setItem(daubedRoomKey,JSON.stringify(Array.from(daubedCells)));
+}catch(e){}
+}
+
+function hasWinningLine(numbers,calledSet){
+if(!Array.isArray(numbers)||numbers.length!==5)return false;
+function isMarked(r,c){
+var cell=numbers[r]&&numbers[r][c];
+if(String(cell).toUpperCase()==='FREE')return true;
+var key=r+'-'+c;
+return daubedCells.has(key)&&calledSet.has(Number(cell));
+}
+for(var i=0;i<5;i++){
+var rowOk=true,colOk=true;
+for(var j=0;j<5;j++){
+if(!isMarked(i,j))rowOk=false;
+if(!isMarked(j,i))colOk=false;
+}
+if(rowOk||colOk)return true;
+}
+var diag1=true,diag2=true;
+for(var k=0;k<5;k++){
+if(!isMarked(k,k))diag1=false;
+if(!isMarked(k,4-k))diag2=false;
+}
+return diag1||diag2;
+}
+
+function syncClaimButtonState(myCard,calledSet,roomId,isRunning,serverWon){
+var btn=$('claimButton');
+var hint=$('claimHint');
+if(!btn)return;
+var roomKey=String(roomId!=null?roomId:'');
+if(serverWon&&roomKey)claimedRooms.add(roomKey);
+var alreadyWon=Boolean(roomKey&&claimedRooms.has(roomKey));
+
+if(alreadyWon){
+btn.disabled=true;
+btn.textContent='✅ BINGO CLAIMED | ቢንጎ ተረጋግጧል';
+if(hint)hint.textContent='You already won this round. Claiming is locked until the next round.';
+return;
+}
+
+btn.textContent='🏆 BINGO! | ቢንጎ!';
+if(!myCard||!Array.isArray(myCard.numbers)||!isRunning||claimSubmitting){
+btn.disabled=true;
+return;
+}
+var lineReady=hasWinningLine(myCard.numbers,calledSet);
+btn.disabled=!lineReady;
+if(hint){
+hint.textContent=lineReady
+?'Line complete! Tap BINGO! to claim your prize. | መስመር ተሟልቷል! ቢንጎ ይጫኑ።'
+:'Touch called numbers on your cartela to mark green, then complete a row, column, or diagonal.';
+}
+}
+
+async function submitBingoClaim(){
+if(claimSubmitting)return;
+claimSubmitting=true;
+var btn=$('claimButton');
+if(btn)btn.disabled=true;
+try{
+var payload={room_id:lastAudioRoom};
+var d;
+try{
+d=await api(withUidQuery('/api/bingo/claim'),{method:'POST',body:JSON.stringify(payload)});
+}catch(err){
+d=await api(withUidQuery('/api/game/claim'),{method:'POST',body:JSON.stringify(payload)});
+}
+if(lastAudioRoom!=null)claimedRooms.add(String(lastAudioRoom));
+notify(d.message||'🎉 BINGO verified! Claiming locked for this round.');
+await Promise.all([refreshGame(),refreshWallet()]);
+}catch(e){
+notify(e&&e.message?e.message:'Could not verify BINGO claim');
+}finally{
+claimSubmitting=false;
+refreshGame().catch(function(){});
+}
 }
 
 function setActiveNavTab(name){
@@ -932,8 +1038,12 @@ if($('lowBalance'))$('lowBalance').classList.toggle('hidden',!(!myNo&&walletBala
 if($('myCard')){
 if(!myCard||!Array.isArray(myCard.numbers)){
 $('myCard').textContent='No cartela selected yet. | ካርቴላ አልመረጡም።';
-if($('claimButton'))$('claimButton').disabled=true;
+if($('claimButton')){
+$('claimButton').disabled=true;
+$('claimButton').textContent='🏆 BINGO! | ቢንጎ!';
+}
 }else{
+syncDaubStateForRoom(d.room_id,myCard.cartela_no);
 var hitSet=new Set(called.map(Number));
 var cardHtml='<div class="playing-card-title"><span class="bingo-red">BINGO</span><span>Cartela #'+safe(myCard.cartela_no)+'</span></div>';
 cardHtml+='<div class="card-letters"><div>B</div><div>I</div><div>N</div><div>G</div><div>O</div></div><div class="card">';
@@ -941,13 +1051,17 @@ for(var rr=0;rr<5;rr++){
 for(var cc=0;cc<5;cc++){
 var cell=myCard.numbers[rr][cc];
 var isFree=String(cell).toUpperCase()==='FREE';
-var isHit=isFree||hitSet.has(Number(cell));
-cardHtml+='<div class="'+(isFree?'free':(isHit?'hit':''))+'">'+safe(cell)+'</div>';
+var cellKey=rr+'-'+cc;
+var isDaubed=isFree||daubedCells.has(cellKey);
+var canCall=isRunning&&!isFree&&hitSet.has(Number(cell));
+var cls=isFree?'free':(isDaubed?'daubed':(canCall?'callable-hint':''));
+cardHtml+='<div class="'+cls+'" data-daub-key="'+cellKey+'" data-cell-num="'+safe(cell)+'" data-free="'+(isFree?'1':'0')+'">'+safe(cell)+'</div>';
 }
 }
 cardHtml+='</div>';
 $('myCard').innerHTML=cardHtml;
-if($('claimButton'))$('claimButton').disabled=!isRunning;
+var serverWon=Boolean(d.has_claimed_win||d.winner_claimed||d.round_won);
+syncClaimButtonState(myCard,hitSet,d.room_id,isRunning,serverWon);
 }
 }
 
@@ -1204,6 +1318,9 @@ await api(withUidQuery('/api/profile/phone'),{method:'POST',body:JSON.stringify(
 notify('Phone number saved | ስልክ ቁጥር ተቀምጧል');
 }catch(e){notify(e&&e.message?e.message:'Could not save phone');}
 break;
+case 'claimButton':
+submitBingoClaim().catch(function(){});
+break;
 case 'managerLoginBtn':
 var pinVal=normalizePinValue($('managerPin')?$('managerPin').value:'');
 if(!pinVal){notify('Enter manager PIN | የአስተዳዳሪ ፒን ያስገቡ');break;}
@@ -1316,6 +1433,24 @@ document.addEventListener('click',function(ev){
 var target=ev.target;
 if(!target||typeof target.closest!=='function')return;
 
+var daubEl=target.closest('[data-daub-key]');
+if(daubEl&&daubEl.getAttribute('data-free')!=='1'){
+var key=daubEl.getAttribute('data-daub-key');
+var num=Number(daubEl.getAttribute('data-cell-num'));
+if(daubedCells.has(key)){
+daubedCells.delete(key);
+}else{
+if(seenCalls.size&&!seenCalls.has(num)){
+notify('Number '+num+' has not been called yet.');
+return;
+}
+daubedCells.add(key);
+}
+saveDaubState();
+refreshGame().catch(function(){});
+return;
+}
+
 var captureEl=target.closest('[data-capture-idx]');
 if(captureEl){
 var idx=Number(captureEl.getAttribute('data-capture-idx'));
@@ -1380,8 +1515,8 @@ handleButtonAction(btn).catch(function(){});
 var directIds=[
 'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
 'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
-'testSoundButton','refreshWalletBtn','savePhoneBtn','managerLoginBtn',
-'managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
+'testSoundButton','refreshWalletBtn','savePhoneBtn','claimButton',
+'managerLoginBtn','managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
 'fExtractAndRecordBtn','fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
 ];
 directIds.forEach(function(id){
