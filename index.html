@@ -132,6 +132,15 @@ th{color:var(--gold);background:#202b49;position:sticky;top:0}
 .winner-title{font-size:38px;color:var(--gold);font-weight:1000;letter-spacing:3px}
 .winner-am-bingo{font-size:30px;color:#16b86a;font-weight:1000;margin:4px 0 8px}
 .winner-name{font-size:22px;color:white;font-weight:900;margin:8px}
+.winner-audio-box{background:#121a2e;border:1px solid #16b86a;border-radius:12px;padding:10px 12px;margin:10px 0}
+.winner-audio-label{font-size:14px;font-weight:900;color:#34d399;margin-bottom:6px}
+.winner-bars{display:flex;justify-content:center;align-items:flex-end;gap:5px;height:26px}
+.winner-bars span{width:6px;height:8px;border-radius:3px;background:#ffb900;animation:wbar 0.7s ease-in-out infinite alternate}
+.winner-bars span:nth-child(2){animation-delay:.12s}
+.winner-bars span:nth-child(3){animation-delay:.24s}
+.winner-bars span:nth-child(4){animation-delay:.36s}
+.winner-bars span:nth-child(5){animation-delay:.48s}
+@keyframes wbar{from{height:6px;opacity:.45}to{height:26px;opacity:1}}
 .winner-timer{color:var(--gold);font-size:14px;font-weight:800;margin-top:12px}
 footer{text-align:center;color:var(--muted);font-size:11px;padding:18px}
 @media(max-width:560px){
@@ -516,6 +525,13 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <div class="winner-am-bingo">ቢንጎ! 🎉</div>
 <div id="winnerName" class="winner-name">Winner</div>
 <div id="winnerPrize" class="status">Winner announcement | የአሸናፊ ማስታወቂያ</div>
+<div class="winner-audio-box">
+<div id="winnerAudioStatus" class="winner-audio-label">🔊 አማርኛ ድምፅ፦ ቢንጎ! አሸናፊ ተረጋግጧል!</div>
+<div class="winner-bars" aria-hidden="true">
+<span></span><span></span><span></span><span></span><span></span>
+</div>
+<button type="button" id="replayWinnerSoundBtn" class="secondary full" style="margin-top:8px">🔊 Replay Amharic Bingo Sound | የቢንጎ ድምፅ ድገም</button>
+</div>
 <div id="winnerCard"></div>
 <div id="winnerTimer" class="winner-timer">Showing BINGO (4s) • Next round cartela selection | ወደ ቀጣዩ ዙር በ4 ሰከንድ</div>
 <button type="button" id="closeWinnerBtn" class="full" style="margin-top:12px">Continue to Next Round | ወደ ቀጣዩ ዙር</button>
@@ -800,7 +816,6 @@ hint.textContent=lineReady
 }
 
 function unlockAudio(){
-if(audioUnlocked)return;
 audioUnlocked=true;
 try{
 var Ctx=window.AudioContext||window.webkitAudioContext;
@@ -818,23 +833,24 @@ if(p&&p.then)p.then(function(){a.pause();a.currentTime=0;}).catch(function(){});
 }
 
 function playAudioFile(file){
-if(!audioUnlocked)return Promise.resolve();
 return new Promise(function(resolve){
 try{
 var a=new Audio(API+'/bingo_amharic_audio/'+file);
 a.volume=1;
-a.onended=resolve;
-a.onerror=resolve;
+a.onended=function(){resolve(true);};
+a.onerror=function(){resolve(false);};
 var p=a.play();
-if(p&&p.catch)p.catch(resolve);
-}catch(e){resolve();}
+if(p&&p.then){
+p.then(function(){}).catch(function(){resolve(false);});
+}
+}catch(e){resolve(false);}
 });
 }
 
 function playWinnerFanfareTone(){
 try{
 var Ctx=window.AudioContext||window.webkitAudioContext;
-if(!Ctx)return;
+if(!Ctx)return false;
 if(!winnerAudioCtx)winnerAudioCtx=new Ctx();
 if(winnerAudioCtx.state==='suspended')winnerAudioCtx.resume().catch(function(){});
 var notes=[523.25,659.25,783.99,1046.5];
@@ -845,14 +861,20 @@ osc.type='triangle';
 osc.frequency.value=freq;
 var start=winnerAudioCtx.currentTime+idx*0.14;
 gain.gain.setValueAtTime(0.001,start);
-gain.gain.exponentialRampToValueAtTime(0.18,start+0.03);
-gain.gain.exponentialRampToValueAtTime(0.001,start+0.42);
+gain.gain.exponentialRampToValueAtTime(0.2,start+0.03);
+gain.gain.exponentialRampToValueAtTime(0.001,start+0.44);
 osc.connect(gain);
 gain.connect(winnerAudioCtx.destination);
 osc.start(start);
-osc.stop(start+0.45);
+osc.stop(start+0.46);
 });
-}catch(e){}
+return true;
+}catch(e){return false;}
+}
+
+function setWinnerAudioStatus(text){
+var el=$('winnerAudioStatus');
+if(el)el.textContent=text;
 }
 
 function speakAmharicBingo(){
@@ -863,23 +885,40 @@ var u=new SpeechSynthesisUtterance('ቢንጎ! አሸናፊ ተረጋግጧል!'
 u.lang='am-ET';
 u.rate=0.92;
 u.pitch=1.05;
+u.onstart=function(){
+setWinnerAudioStatus('🔊 Amharic Voice Playing: ቢንጎ! አሸናፊ ተረጋግጧል!');
+};
+u.onerror=function(){
+setWinnerAudioStatus('🔊 Amharic Text + Fanfare Active: ቢንጎ! (Tap Replay if muted)');
+};
 window.speechSynthesis.speak(u);
+return true;
 }
 }catch(e){}
+return false;
 }
 
 function playWinnerBingoSound(){
 unlockAudio();
-playWinnerFanfareTone();
-speakAmharicBingo();
+setWinnerAudioStatus('🔊 Playing Amharic Bingo Sound: ቢንጎ! አሸናፊ ተረጋግጧል!');
+var fanfareOk=playWinnerFanfareTone();
+var ttsOk=speakAmharicBingo();
 var candidates=['bingo_amharic.mp3','bingo.mp3','winner_amharic.mp3','bingo_win.mp3'];
 var idx=0;
 function tryNext(){
-if(idx>=candidates.length)return;
+if(idx>=candidates.length){
+if(!ttsOk&&!fanfareOk){
+setWinnerAudioStatus('🔇 Audio blocked by device — ቢንጎ! displayed (Tap Replay)');
+}
+return;
+}
 var file=candidates[idx++];
 try{
 var a=new Audio(API+'/bingo_amharic_audio/'+file);
 a.volume=1;
+a.onplay=function(){
+setWinnerAudioStatus('🔊 Amharic Audio File ('+file+'): ቢንጎ!');
+};
 a.onerror=tryNext;
 var p=a.play();
 if(p&&p.catch)p.catch(tryNext);
@@ -1459,6 +1498,9 @@ unlockAudio();
 playWinnerBingoSound();
 playAudioFile('b1.mp3').then(function(){notify('Sound test completed | የድምፅ ሙከራ ተጠናቋል');});
 break;
+case 'replayWinnerSoundBtn':
+playWinnerBingoSound();
+break;
 case 'refreshWalletBtn':
 refreshWallet().catch(function(){});
 break;
@@ -1666,7 +1708,7 @@ handleButtonAction(btn).catch(function(){});
 var directIds=[
 'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
 'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
-'testSoundButton','refreshWalletBtn','savePhoneBtn','claimButton',
+'testSoundButton','replayWinnerSoundBtn','refreshWalletBtn','savePhoneBtn','claimButton',
 'managerLoginBtn','managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
 'fExtractAndRecordBtn','fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
 ];
