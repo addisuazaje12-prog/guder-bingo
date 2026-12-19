@@ -94,9 +94,6 @@ border-radius:12px;box-shadow:0 3px 12px #0007;pointer-events:auto
 .finder-subtabs{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px}
 .finder-subtabs button{padding:9px 10px;font-size:12px}
 .finder-subtabs button.active-subtab{background:var(--gold);color:#182033}
-.badge{display:inline-block;padding:2px 7px;border-radius:6px;font-size:10px;font-weight:800;background:#2c1d3b;color:var(--gold);border:1px solid var(--line)}
-.badge-repeat{background:#462211;color:#ffb900;border-color:#d97706}
-.badge-verified{background:#0f3a26;color:#34d399;border-color:#16b86a}
 #home{display:none!important}
 #play{background:transparent;border:0;padding:0;margin:0}
 #play>h2{display:none}
@@ -284,8 +281,8 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <h2>🔐 Manager / Director Panel | የአስተዳዳሪ ፓነል</h2>
 <div class="small">Restricted manager access. Enter your private manager PIN. | ለአስተዳዳሪው ብቻ የተፈቀደ ነው። የግል ፒን ያስገቡ።</div>
 <div id="managerLogin">
-<label for="managerPin">Manager PIN | የአስተዳዳሪ ፒን</label>
-<input id="managerPin" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter private PIN">
+<label for="managerPinInput">Manager PIN | የአስተዳዳሪ ፒን</label>
+<input id="managerPinInput" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter private PIN">
 <button type="button" id="managerLoginBtn" class="full">Unlock Manager Panel | የአስተዳዳሪ ፓነሉን ክፈት</button>
 </div>
 <div id="managerMessage" class="status hidden"></div>
@@ -384,7 +381,8 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <button type="button" id="fAddSourceBtn" class="full">+ Save Source</button>
 <h3>Monitored Sources</h3>
 <div class="table-wrap">
-<table><thead><tr><th>Name</th><th>Type</th><th>Audience</th><th>Status</th><th>Last Seen</th></tr></thead><tbody id="fSourcesTable"><tr><td colspan="5">Loading sources…</td></tr></tbody></table>
+<table><thead><tr><th>Name</th><th>Type</th><th>Audience</th><th>Status</th><th>Last Seen</th></tr></thead><tbody id="fSourcesTable"><tr><td colspan="5">Loading sources…</td></tr></tbody>
+</table>
 </div>
 </div>
 </div>
@@ -491,7 +489,6 @@ var gameRefreshBusy=false;
 var timerAnchorSec=0;
 var timerAnchorPerf=0;
 var timerRoomKey='';
-var cachedCampaigns=[];
 var daubedCells=new Set();
 var daubedRoomKey='';
 var claimedRooms=new Set();
@@ -1083,7 +1080,7 @@ if(!ph)return notify('Enter phone number');
 api('/api/wallet/phone',{method:'POST',body:JSON.stringify({phone:ph,uid:getActiveUid()})}).then(function(){notify('Phone saved');}).catch(function(e){notify(e.message);});
 }
 else if(id==='managerLoginBtn'){
-managerPin=normalizePinValue($('managerPin')&&$('managerPin').value);
+managerPin=normalizePinValue($('managerPinInput')&&$('managerPinInput').value);
 if(!managerPin)return notify('Enter PIN');
 loadManager();
 }
