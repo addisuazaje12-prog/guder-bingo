@@ -127,11 +127,12 @@ table{width:100%;border-collapse:collapse;font-size:11px;min-width:600px}
 th,td{padding:8px 6px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
 th{color:var(--gold);background:#202b49;position:sticky;top:0}
 .table-wrap{overflow:auto;max-width:100%;border:1px solid var(--line);border-radius:8px}
-.winner-screen{position:fixed;inset:0;background:rgba(5,9,20,.96);z-index:1000;display:flex;align-items:center;justify-content:center;padding:15px}
+.winner-screen{position:fixed;inset:0;background:rgba(5,9,20,.96);z-index:100002;display:flex;align-items:center;justify-content:center;padding:15px}
 .winner-box{width:min(560px,100%);background:var(--panel);border:2px solid var(--gold);border-radius:18px;padding:18px;text-align:center}
-.winner-title{font-size:34px;color:var(--gold);font-weight:1000}
-.winner-name{font-size:22px;color:var(--green);font-weight:900;margin:8px}
-.winner-timer{color:var(--muted);font-size:13px;margin-top:12px}
+.winner-title{font-size:38px;color:var(--gold);font-weight:1000;letter-spacing:3px}
+.winner-am-bingo{font-size:28px;color:#16b86a;font-weight:1000;margin:4px 0 8px}
+.winner-name{font-size:22px;color:white;font-weight:900;margin:8px}
+.winner-timer{color:var(--gold);font-size:14px;font-weight:800;margin-top:12px}
 footer{text-align:center;color:var(--muted);font-size:11px;padding:18px}
 @media(max-width:560px){
 body.phase-running #play .live-layout{grid-template-columns:1fr}
@@ -511,13 +512,13 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 
 <div id="winnerScreen" class="winner-screen hidden" role="dialog" aria-modal="true">
 <div class="winner-box">
-<div class="winner-title">🎉 BINGO! 🎉</div>
-<div style="font-size:20px;color:var(--gold);font-weight:900">እንኳን ደስ አለዎት!</div>
+<div class="winner-title">BINGO!</div>
+<div class="winner-am-bingo">ቢንጎ! 🎉</div>
 <div id="winnerName" class="winner-name">Winner</div>
 <div id="winnerPrize" class="status">Winner announcement | የአሸናፊ ማስታወቂያ</div>
 <div id="winnerCard"></div>
-<div id="winnerTimer" class="winner-timer">Next round begins shortly | ቀጣዩ ዙር በቅርቡ ይጀምራል</div>
-<button type="button" id="closeWinnerBtn" class="full" style="margin-top:12px">Continue | ቀጥል</button>
+<div id="winnerTimer" class="winner-timer">Next round begins in 4s | ቀጣዩ ዙር በ4 ሰከንድ ይጀምራል</div>
+<button type="button" id="closeWinnerBtn" class="full" style="margin-top:12px">Continue to Next Round | ወደ ቀጣዩ ዙር</button>
 </div>
 </div>
 
@@ -563,6 +564,7 @@ var API=isSameOriginBackend?'':(hostName.indexOf('guder-bingo')!==-1?RENDER_API:
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MIN_STAKE=10;
+var WINNER_HOLD_MS=4000;
 
 var walletBalance=0;
 var managerPin='';
@@ -570,6 +572,10 @@ var audioUnlocked=false;
 var lastAudioRoom=null;
 var lastWinnerRoom=null;
 var dismissedWinnerRoom=null;
+var announcedWinnerRooms=new Set();
+var winnerHoldUntil=0;
+var winnerCountdownTimer=null;
+var winnerAudioCtx=null;
 var seenCalls=new Set();
 var callAudio=Promise.resolve();
 var managerRefreshBusy=false;
@@ -793,6 +799,132 @@ hint.textContent=lineReady
 }
 }
 
+function unlockAudio(){
+if(audioUnlocked)return;
+audioUnlocked=true;
+try{
+var a=new Audio(API+'/bingo_amharic_audio/b1.mp3');
+a.volume=0;
+var p=a.play();
+if(p&&p.then)p.then(function(){a.pause();a.currentTime=0;}).catch(function(){});
+}catch(e){}
+}
+
+function playAudioFile(file){
+if(!audioUnlocked)return Promise.resolve();
+return new Promise(function(resolve){
+try{
+var a=new Audio(API+'/bingo_amharic_audio/'+file);
+a.volume=1;
+a.onended=resolve;
+a.onerror=resolve;
+var p=a.play();
+if(p&&p.catch)p.catch(resolve);
+}catch(e){resolve();}
+});
+}
+
+function playWinnerFanfareTone(){
+try{
+var Ctx=window.AudioContext||window.webkitAudioContext;
+if(!Ctx)return;
+if(!winnerAudioCtx)winnerAudioCtx=new Ctx();
+if(winnerAudioCtx.state==='suspended')winnerAudioCtx.resume().catch(function(){});
+var notes=[523.25,659.25,783.99,1046.5];
+notes.forEach(function(freq,idx){
+var osc=winnerAudioCtx.createOscillator();
+var gain=winnerAudioCtx.createGain();
+osc.type='triangle';
+osc.frequency.value=freq;
+var start=winnerAudioCtx.currentTime+idx*0.14;
+gain.gain.setValueAtTime(0.001,start);
+gain.gain.exponentialRampToValueAtTime(0.18,start+0.03);
+gain.gain.exponentialRampToValueAtTime(0.001,start+0.42);
+osc.connect(gain);
+gain.connect(winnerAudioCtx.destination);
+osc.start(start);
+osc.stop(start+0.45);
+});
+}catch(e){}
+}
+
+function speakAmharicBingo(){
+try{
+if(window.speechSynthesis&&typeof SpeechSynthesisUtterance==='function'){
+window.speechSynthesis.cancel();
+var u=new SpeechSynthesisUtterance('ቢንጎ! አሸናፊ ተረጋግጧል!');
+u.lang='am-ET';
+u.rate=0.92;
+u.pitch=1.05;
+window.speechSynthesis.speak(u);
+}
+}catch(e){}
+}
+
+function playWinnerBingoSound(){
+unlockAudio();
+playWinnerFanfareTone();
+speakAmharicBingo();
+var candidates=['bingo_amharic.mp3','bingo.mp3','winner_amharic.mp3','bingo_win.mp3'];
+var idx=0;
+function tryNext(){
+if(idx>=candidates.length)return;
+var file=candidates[idx++];
+try{
+var a=new Audio(API+'/bingo_amharic_audio/'+file);
+a.volume=1;
+a.onerror=tryNext;
+var p=a.play();
+if(p&&p.catch)p.catch(tryNext);
+}catch(e){tryNext();}
+}
+tryNext();
+}
+
+function finishWinnerHold(){
+if(winnerCountdownTimer){
+clearInterval(winnerCountdownTimer);
+winnerCountdownTimer=null;
+}
+winnerHoldUntil=0;
+if(lastWinnerRoom!=null)dismissedWinnerRoom=String(lastWinnerRoom);
+var screen=$('winnerScreen');
+if(screen)screen.classList.add('hidden');
+document.body.classList.remove('phase-running');
+document.body.classList.add('phase-open');
+if($('selectionMessage'))$('selectionMessage').textContent='Next round open! Select a cartela (1–800). | ቀጣዩ ዙር ክፍት ነው፤ ካርቴላ ይምረጡ።';
+showPage('play');
+Promise.all([refreshGame(),refreshWallet()]).catch(function(){});
+}
+
+function showWinnerHoldModal(winnerObj,roomId){
+var screen=$('winnerScreen');
+if(!screen)return;
+var w=winnerObj||{};
+var nameText=w.winner_name||w.player_name||'Player';
+var cartelaText=w.cartela_no!=null?('Cartela #'+w.cartela_no):'';
+var prizeText=money(w.prize_amount||0)+' ETB';
+if($('winnerName'))$('winnerName').textContent='🏆 '+nameText;
+if($('winnerPrize'))$('winnerPrize').textContent='BINGO • ቢንጎ! '+(cartelaText?('• '+cartelaText+' '):'')+'• '+prizeText;
+if($('winnerCard'))$('winnerCard').innerHTML='<div class="status good" style="margin-top:8px"><b>BINGO | ቢንጎ</b> — Room #'+(roomId!=null?roomId:'--')+'</div>';
+
+screen.classList.remove('hidden');
+winnerHoldUntil=Date.now()+WINNER_HOLD_MS;
+playWinnerBingoSound();
+
+if(winnerCountdownTimer)clearInterval(winnerCountdownTimer);
+function tick(){
+var remMs=Math.max(0,winnerHoldUntil-Date.now());
+var remSec=Math.max(1,Math.ceil(remMs/1000));
+if($('winnerTimer')){
+$('winnerTimer').textContent='BINGO announced ('+remSec+'s) • Moving to next round cartela selection | ወደ ቀጣዩ ዙር በ'+remSec+' ሰከንድ';
+}
+if(remMs<=0)finishWinnerHold();
+}
+tick();
+winnerCountdownTimer=setInterval(tick,200);
+}
+
 async function submitBingoClaim(){
 if(claimSubmitting)return;
 claimSubmitting=true;
@@ -806,14 +938,21 @@ d=await api(withUidQuery('/api/bingo/claim'),{method:'POST',body:JSON.stringify(
 }catch(err){
 d=await api(withUidQuery('/api/game/claim'),{method:'POST',body:JSON.stringify(payload)});
 }
-if(lastAudioRoom!=null)claimedRooms.add(String(lastAudioRoom));
-notify(d.message||'🎉 BINGO verified! Claiming locked for this round.');
-await Promise.all([refreshGame(),refreshWallet()]);
+var roomId=d.room_id!=null?d.room_id:lastAudioRoom;
+if(roomId!=null){
+claimedRooms.add(String(roomId));
+lastWinnerRoom=roomId;
+announcedWinnerRooms.add(String(roomId));
+}
+dismissedWinnerRoom=null;
+showWinnerHoldModal(d.winner||d||{winner_name:'You | እርስዎ',prize_amount:d.prize_amount||0,cartela_no:d.cartela_no},roomId);
+notify(d.message||'🎉 BINGO verified! Showing BINGO for 4 seconds.');
+await refreshWallet();
 }catch(e){
 notify(e&&e.message?e.message:'Could not verify BINGO claim');
 }finally{
 claimSubmitting=false;
-refreshGame().catch(function(){});
+if(Date.now()>=winnerHoldUntil)refreshGame().catch(function(){});
 }
 }
 
@@ -898,31 +1037,6 @@ done();
 }else{
 notify('Copy: '+val);
 }
-}
-
-function unlockAudio(){
-if(audioUnlocked)return;
-audioUnlocked=true;
-try{
-var a=new Audio(API+'/bingo_amharic_audio/b1.mp3');
-a.volume=0;
-var p=a.play();
-if(p&&p.then)p.then(function(){a.pause();a.currentTime=0;}).catch(function(){});
-}catch(e){}
-}
-
-function playAudioFile(file){
-if(!audioUnlocked)return Promise.resolve();
-return new Promise(function(resolve){
-try{
-var a=new Audio(API+'/bingo_amharic_audio/'+file);
-a.volume=1;
-a.onended=resolve;
-a.onerror=resolve;
-var p=a.play();
-if(p&&p.catch)p.catch(resolve);
-}catch(e){resolve();}
-});
 }
 
 function letterForNumber(n){return n<=15?'b':n<=30?'i':n<=45?'n':n<=60?'g':'o';}
@@ -1065,11 +1179,22 @@ syncClaimButtonState(myCard,hitSet,d.room_id,isRunning,serverWon);
 }
 }
 
-if($('recentWinners')){
 var winners=Array.isArray(d.winners)?d.winners:[];
+if($('recentWinners')){
 $('recentWinners').innerHTML=winners.length?winners.map(function(w){
 return '<div class="list-item">🏆 <b>'+safe(w.winner_name||'Player')+'</b> • Cartela #'+safe(w.cartela_no||'')+' • <b>'+money(w.prize_amount||0)+' ETB</b></div>';
 }).join(''):'No winners yet. | አሸናፊ የለም።';
+}
+
+if(winners.length&&Date.now()>=winnerHoldUntil){
+var topWinner=winners[0];
+var wRoom=topWinner.room_id!=null?topWinner.room_id:d.room_id;
+var wRoomKey=String(wRoom!=null?wRoom:'');
+if(wRoomKey&&!announcedWinnerRooms.has(wRoomKey)&&dismissedWinnerRoom!==wRoomKey){
+announcedWinnerRooms.add(wRoomKey);
+lastWinnerRoom=wRoom;
+showWinnerHoldModal(topWinner,wRoom);
+}
 }
 
 if($('gameStatus')){
@@ -1079,6 +1204,7 @@ $('gameStatus').textContent='Round #'+(d.room_id!=null?d.room_id:'--')+' • '+s
 
 async function refreshGame(){
 if(gameRefreshBusy)return;
+if(Date.now()<winnerHoldUntil)return;
 gameRefreshBusy=true;
 try{
 var d=await api(withUidQuery('/api/game/state'));
@@ -1305,6 +1431,7 @@ Promise.all([refreshWallet(),refreshGame()]).catch(function(){});
 break;
 case 'testSoundButton':
 unlockAudio();
+playWinnerBingoSound();
 playAudioFile('b1.mp3').then(function(){notify('Sound test completed | የድምፅ ሙከራ ተጠናቋል');});
 break;
 case 'refreshWalletBtn':
@@ -1411,8 +1538,7 @@ notify('Source saved');
 }catch(e){notify(e&&e.message?e.message:'Failed to save source');}
 break;
 case 'closeWinnerBtn':
-if(lastWinnerRoom!=null)dismissedWinnerRoom=lastWinnerRoom;
-if($('winnerScreen'))$('winnerScreen').classList.add('hidden');
+finishWinnerHold();
 break;
 }
 }
