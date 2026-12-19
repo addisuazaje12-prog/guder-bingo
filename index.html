@@ -130,7 +130,7 @@ th{color:var(--gold);background:#202b49;position:sticky;top:0}
 .winner-screen{position:fixed;inset:0;background:rgba(5,9,20,.96);z-index:100002;display:flex;align-items:center;justify-content:center;padding:15px}
 .winner-box{width:min(560px,100%);background:var(--panel);border:2px solid var(--gold);border-radius:18px;padding:18px;text-align:center}
 .winner-title{font-size:38px;color:var(--gold);font-weight:1000;letter-spacing:3px}
-.winner-am-bingo{font-size:28px;color:#16b86a;font-weight:1000;margin:4px 0 8px}
+.winner-am-bingo{font-size:30px;color:#16b86a;font-weight:1000;margin:4px 0 8px}
 .winner-name{font-size:22px;color:white;font-weight:900;margin:8px}
 .winner-timer{color:var(--gold);font-size:14px;font-weight:800;margin-top:12px}
 footer{text-align:center;color:var(--muted);font-size:11px;padding:18px}
@@ -267,7 +267,7 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 </section>
 
 <section id="history" class="panel hidden">
-<h2>🏆 Game History | የጨዋታ ታሪክ</h2>
+<h2>🏆 Game History | ጨዋታ ታሪክ</h2>
 <div id="historyList" class="status">Loading…</div>
 </section>
 
@@ -517,7 +517,7 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 <div id="winnerName" class="winner-name">Winner</div>
 <div id="winnerPrize" class="status">Winner announcement | የአሸናፊ ማስታወቂያ</div>
 <div id="winnerCard"></div>
-<div id="winnerTimer" class="winner-timer">Next round begins in 4s | ቀጣዩ ዙር በ4 ሰከንድ ይጀምራል</div>
+<div id="winnerTimer" class="winner-timer">Showing BINGO (4s) • Next round cartela selection | ወደ ቀጣዩ ዙር በ4 ሰከንድ</div>
 <button type="button" id="closeWinnerBtn" class="full" style="margin-top:12px">Continue to Next Round | ወደ ቀጣዩ ዙር</button>
 </div>
 </div>
@@ -570,9 +570,9 @@ var walletBalance=0;
 var managerPin='';
 var audioUnlocked=false;
 var lastAudioRoom=null;
-var lastWinnerRoom=null;
-var dismissedWinnerRoom=null;
-var announcedWinnerRooms=new Set();
+var lastWinnerSig='';
+var dismissedWinnerSig='';
+var announcedWinnerSigs=new Set();
 var winnerHoldUntil=0;
 var winnerCountdownTimer=null;
 var winnerAudioCtx=null;
@@ -803,6 +803,13 @@ function unlockAudio(){
 if(audioUnlocked)return;
 audioUnlocked=true;
 try{
+var Ctx=window.AudioContext||window.webkitAudioContext;
+if(Ctx){
+if(!winnerAudioCtx)winnerAudioCtx=new Ctx();
+if(winnerAudioCtx.state==='suspended')winnerAudioCtx.resume().catch(function(){});
+}
+}catch(e){}
+try{
 var a=new Audio(API+'/bingo_amharic_audio/b1.mp3');
 a.volume=0;
 var p=a.play();
@@ -881,20 +888,38 @@ if(p&&p.catch)p.catch(tryNext);
 tryNext();
 }
 
+function enterNextRoundCartelaSelection(){
+document.body.classList.remove('phase-running');
+document.body.classList.add('phase-open');
+daubedCells=new Set();
+daubedRoomKey='';
+if($('myCard'))$('myCard').textContent='No cartela selected yet. | ካርቴላ አልመረጡም።';
+if($('claimButton')){$('claimButton').disabled=true;$('claimButton').textContent='🏆 BINGO! | ቢንጎ!';}
+if($('selectionMessage'))$('selectionMessage').textContent='Next round open! Select a cartela (1–800). | ቀጣዩ ዙር ክፍት ነው፤ ካርቴላ ይምረጡ።';
+showPage('play');
+Promise.all([refreshGame(),refreshWallet()]).catch(function(){});
+}
+
 function finishWinnerHold(){
 if(winnerCountdownTimer){
 clearInterval(winnerCountdownTimer);
 winnerCountdownTimer=null;
 }
 winnerHoldUntil=0;
-if(lastWinnerRoom!=null)dismissedWinnerRoom=String(lastWinnerRoom);
+if(lastWinnerSig)dismissedWinnerSig=lastWinnerSig;
 var screen=$('winnerScreen');
 if(screen)screen.classList.add('hidden');
-document.body.classList.remove('phase-running');
-document.body.classList.add('phase-open');
-if($('selectionMessage'))$('selectionMessage').textContent='Next round open! Select a cartela (1–800). | ቀጣዩ ዙር ክፍት ነው፤ ካርቴላ ይምረጡ።';
-showPage('play');
-Promise.all([refreshGame(),refreshWallet()]).catch(function(){});
+enterNextRoundCartelaSelection();
+}
+
+function buildWinnerSig(winnerObj,roomId){
+var w=winnerObj||{};
+return [
+String(roomId!=null?roomId:''),
+String(w.winner_name||w.player_name||''),
+String(w.cartela_no!=null?w.cartela_no:''),
+String(w.prize_amount!=null?w.prize_amount:'')
+].join('|');
 }
 
 function showWinnerHoldModal(winnerObj,roomId){
@@ -917,7 +942,7 @@ function tick(){
 var remMs=Math.max(0,winnerHoldUntil-Date.now());
 var remSec=Math.max(1,Math.ceil(remMs/1000));
 if($('winnerTimer')){
-$('winnerTimer').textContent='BINGO announced ('+remSec+'s) • Moving to next round cartela selection | ወደ ቀጣዩ ዙር በ'+remSec+' ሰከንድ';
+$('winnerTimer').textContent='Showing BINGO ('+remSec+'s) • Next round cartela selection | ወደ ቀጣዩ ዙር በ'+remSec+' ሰከንድ';
 }
 if(remMs<=0)finishWinnerHold();
 }
@@ -939,13 +964,13 @@ d=await api(withUidQuery('/api/bingo/claim'),{method:'POST',body:JSON.stringify(
 d=await api(withUidQuery('/api/game/claim'),{method:'POST',body:JSON.stringify(payload)});
 }
 var roomId=d.room_id!=null?d.room_id:lastAudioRoom;
-if(roomId!=null){
-claimedRooms.add(String(roomId));
-lastWinnerRoom=roomId;
-announcedWinnerRooms.add(String(roomId));
-}
-dismissedWinnerRoom=null;
-showWinnerHoldModal(d.winner||d||{winner_name:'You | እርስዎ',prize_amount:d.prize_amount||0,cartela_no:d.cartela_no},roomId);
+if(roomId!=null)claimedRooms.add(String(roomId));
+var wObj=d.winner||d||{winner_name:'You | እርስዎ',prize_amount:d.prize_amount||0,cartela_no:d.cartela_no};
+var sig=buildWinnerSig(wObj,roomId);
+lastWinnerSig=sig;
+announcedWinnerSigs.add(sig);
+dismissedWinnerSig='';
+showWinnerHoldModal(wObj,roomId);
 notify(d.message||'🎉 BINGO verified! Showing BINGO for 4 seconds.');
 await refreshWallet();
 }catch(e){
@@ -1133,7 +1158,7 @@ $('calledBoard').innerHTML=boardHtml;
 }
 
 var takenSet=new Set((Array.isArray(d.taken_cartelas)?d.taken_cartelas:[]).map(Number));
-var myCard=d.cartela||null;
+var myCard=isRunning?(d.cartela||null):null;
 var myNo=myCard&&myCard.cartela_no!=null?Number(myCard.cartela_no):null;
 
 if($('cartelas')){
@@ -1189,10 +1214,10 @@ return '<div class="list-item">🏆 <b>'+safe(w.winner_name||'Player')+'</b> •
 if(winners.length&&Date.now()>=winnerHoldUntil){
 var topWinner=winners[0];
 var wRoom=topWinner.room_id!=null?topWinner.room_id:d.room_id;
-var wRoomKey=String(wRoom!=null?wRoom:'');
-if(wRoomKey&&!announcedWinnerRooms.has(wRoomKey)&&dismissedWinnerRoom!==wRoomKey){
-announcedWinnerRooms.add(wRoomKey);
-lastWinnerRoom=wRoom;
+var sig=buildWinnerSig(topWinner,wRoom);
+if(sig&&!announcedWinnerSigs.has(sig)&&dismissedWinnerSig!==sig){
+announcedWinnerSigs.add(sig);
+lastWinnerSig=sig;
 showWinnerHoldModal(topWinner,wRoom);
 }
 }
