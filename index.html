@@ -623,6 +623,8 @@ btns[i].classList.toggle('active-tab',Boolean(target&&target===name));
 }
 }
 function showPage(name){
+cartelaSubmitting=false;
+claimSubmitting=false;
 var pages=['home','play','deposit','wallet','history','manager'];
 if(pages.indexOf(name)===-1)return;
 var welcome=$('welcomePanel');
@@ -1154,17 +1156,34 @@ Promise.all(rows.map(function(r){return api(withPinQuery('/api/manager/finder/an
 });
 
 document.addEventListener('click',function(ev){
-var t=ev.target;if(!t)return;
+var t=ev&&ev.target;
+if(!t)return;
+if(t.nodeType!==1)t=t.parentElement;
+if(!t||typeof t.closest!=='function')return;
+
 var navBtn=t.closest('#bottomNav button');
 if(navBtn){
+unlockAudio();
 var page=navBtn.getAttribute('data-page');
 var action=navBtn.getAttribute('data-action');
 if(action==='invite'){inviteFriends();return;}
 if(page){showPage(page);return;}
 }
+
 var cartelaBtn=t.closest('#cartelas button[data-cartela]');
-if(cartelaBtn&&!cartelaBtn.disabled){selectCartela(cartelaBtn.getAttribute('data-cartela'));return;}
-if(t.closest('#claimButton')&&!$('claimButton').disabled){submitBingoClaim();return;}
+if(cartelaBtn&&!cartelaBtn.disabled){
+unlockAudio();
+selectCartela(cartelaBtn.getAttribute('data-cartela'));
+return;
+}
+
+var claimBtn=t.closest('#claimButton');
+if(claimBtn&&!claimBtn.disabled){
+unlockAudio();
+submitBingoClaim();
+return;
+}
+
 var fTab=t.closest('#finderSubtabs button[data-ftab]');
 if(fTab){
 var tab=fTab.getAttribute('data-ftab');
