@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#101426">
 <title>Guder Bingo | ጉደር ቢንጎ</title>
-<script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
 :root{
 --bg:#101426;--panel:#1b2340;--panel2:#252f50;--gold:#f5bd42;
@@ -1146,6 +1146,7 @@ Promise.all(rows.map(function(r){return api(withPinQuery('/api/manager/finder/an
 }
 }
 
+function bindEvents(){
 var directIds=[
 'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
 'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
@@ -1201,7 +1202,10 @@ document.querySelectorAll('#finderSubtabs button').forEach(function(b){b.classLi
 ['campaigns','winners','sources'].forEach(function(name){var pane=$('ftab-'+name);if(pane)pane.classList.toggle('hidden',name!==tab);});
 }
 });
+}
 
+function bootApp(){
+bindEvents();
 renderFinderPresets();
 renderCartelas();
 renderCalls([]);
@@ -1211,6 +1215,13 @@ refreshGame().catch(function(){});
 refreshWallet().catch(function(){});
 },100);
 setInterval(function(){if(Date.now()>=winnerHoldUntil)refreshGame().catch(function(){});},2500);
+}
+
+if(document.readyState==='loading'){
+document.addEventListener('DOMContentLoaded',bootApp);
+}else{
+bootApp();
+}
 })();
 </script>
 </body>
