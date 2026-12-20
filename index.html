@@ -434,6 +434,14 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 
 function $(id){return document.getElementById(id);}
 
+var memStore={};
+function storageGet(k){
+try{return window.sessionStorage.getItem(k)||'';}catch(e){return memStore[k]||'';}
+}
+function storageSet(k,v){
+try{window.sessionStorage.setItem(k,String(v));}catch(e){memStore[k]=String(v);}
+}
+
 function showBanner(msg,isBad){
 var b=$('globalNotice');
 if(!b)return;
@@ -512,18 +520,14 @@ try{var p=new URLSearchParams(window.location.search||'');return (p.get('uid')||
 }
 function getActiveUid(){
 var tgUid=(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.id)?String(tg.initDataUnsafe.user.id).trim():'';
-var saved='';
-try{saved=(sessionStorage.getItem('guder_uid')||'').trim();}catch(e){}
-var uid=tgUid||getUrlUid()||saved;
-if(uid){try{sessionStorage.setItem('guder_uid',uid);}catch(e){}}
+var uid=tgUid||getUrlUid()||storageGet('guder_uid').trim();
+if(uid)storageSet('guder_uid',uid);
 return uid;
 }
 function getActivePhone(){
 var inputPhone=normalizePhone($('playerPhone')&&$('playerPhone').value);
-var saved='';
-try{saved=normalizePhone(sessionStorage.getItem('guder_phone')||'');}catch(e){}
-var ph=inputPhone||normalizePhone(playerPhoneSaved)||saved;
-if(ph){try{sessionStorage.setItem('guder_phone',ph);}catch(e){}}
+var ph=inputPhone||normalizePhone(playerPhoneSaved)||normalizePhone(storageGet('guder_phone'));
+if(ph)storageSet('guder_phone',ph);
 return ph;
 }
 function withUidQuery(path){
@@ -722,10 +726,7 @@ return true;
 function playWinnerBingoSound(){
 unlockAudio();
 var audioEl=$('winnerAudioEl');
-var candidates=[
-API+'/bingo_amharic_audio/bingo.mp3',
-API+'/bingo_amharic_audio/bingo_amharic.mp3'
-];
+var candidates=[API+'/bingo_amharic_audio/bingo.mp3',API+'/bingo_amharic_audio/bingo_amharic.mp3'];
 if(audioEl){audioEl.src=candidates[0];audioEl.currentTime=0;audioEl.volume=1;}
 setWinnerAudioStatus('🔊 የአሸናፊ ድምፅ፦ BINGO! ቢንጎ! አሸናፊ ተረጋግጧል!');
 var fanfareOk=playWinnerFanfareTone();
@@ -827,10 +828,10 @@ walletRefreshBusy=true;
 try{
 var d=await api(withUidQuery('/api/wallet'));
 walletBalance=Number(d.balance!=null?d.balance:0);
-if(d.telegram_id){try{sessionStorage.setItem('guder_uid',String(d.telegram_id));}catch(e){}}
+if(d.telegram_id)storageSet('guder_uid',String(d.telegram_id));
 if(d.phone_number){
 playerPhoneSaved=normalizePhone(d.phone_number);
-try{sessionStorage.setItem('guder_phone',playerPhoneSaved);}catch(e){}
+storageSet('guder_phone',playerPhoneSaved);
 if($('playerPhone')&&!$('playerPhone').value)$('playerPhone').value=playerPhoneSaved;
 }
 if($('balance'))$('balance').textContent=money(walletBalance)+' ETB';
@@ -1101,16 +1102,7 @@ if($('managerMessage')){$('managerMessage').textContent='Manager error: '+e.mess
 }finally{managerRefreshBusy=false;}
 }
 
-var directIds=[
-'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
-'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
-'testSoundButton','replayWinnerSoundBtn','refreshWalletBtn','savePhoneBtn',
-'managerLoginBtn','managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
-'fExtractAndRecordBtn','fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
-];
-directIds.forEach(function(id){
-var el=$(id);if(!el)return;
-el.addEventListener('click',function(){
+function handleDirectClick(id){
 unlockAudio();
 if(id==='welcomeStartBtn'||id==='startPlayButton')showPage('play');
 else if(id==='homeDepositBtn'||id==='lowBalanceDepositBtn'||id==='walletDepositBtn')showPage('deposit');
@@ -1124,7 +1116,7 @@ else if(id==='savePhoneBtn'){
 var ph=normalizePhone($('playerPhone')&&$('playerPhone').value);
 if(!ph)return notify('Enter phone number');
 playerPhoneSaved=ph;
-try{sessionStorage.setItem('guder_phone',ph);}catch(e){}
+storageSet('guder_phone',ph);
 api('/api/wallet/phone',{method:'POST',body:JSON.stringify({phone:ph,uid:getActiveUid()})}).then(function(){notify('Phone saved');refreshWallet();refreshGame();}).catch(function(e){notify(e.message);});
 }
 else if(id==='managerLoginBtn'){
@@ -1152,6 +1144,20 @@ var preset=LINK_PRESETS[presetIdx]||{};
 var rows=extractCandidatesFromText(raw,preset.title||'OCR',preset.url||'','Image / OCR');
 Promise.all(rows.map(function(r){return api(withPinQuery('/api/manager/finder/announcements'),{method:'POST',body:JSON.stringify(r)});})).then(loadManager).catch(function(e){notify(e.message);});
 }
+}
+
+var directIds=[
+'welcomeStartBtn','homeDepositBtn','lowBalanceDepositBtn','walletDepositBtn',
+'openBotDepositBtn','copyTelebirrBtn','telebirrNumber','startPlayButton',
+'testSoundButton','replayWinnerSoundBtn','refreshWalletBtn','savePhoneBtn',
+'managerLoginBtn','managerRefreshBtn','managerLogoutBtn','fCreateCampaignBtn',
+'fExtractAndRecordBtn','fAddAnnouncementBtn','fAddSourceBtn','closeWinnerBtn'
+];
+directIds.forEach(function(id){
+var el=$(id);if(!el)return;
+el.addEventListener('click',function(ev){
+if(ev)ev.preventDefault();
+handleDirectClick(id);
 });
 });
 
@@ -1163,6 +1169,7 @@ if(!t||typeof t.closest!=='function')return;
 
 var navBtn=t.closest('#bottomNav button');
 if(navBtn){
+ev.preventDefault();
 unlockAudio();
 var page=navBtn.getAttribute('data-page');
 var action=navBtn.getAttribute('data-action');
@@ -1172,6 +1179,7 @@ if(page){showPage(page);return;}
 
 var cartelaBtn=t.closest('#cartelas button[data-cartela]');
 if(cartelaBtn&&!cartelaBtn.disabled){
+ev.preventDefault();
 unlockAudio();
 selectCartela(cartelaBtn.getAttribute('data-cartela'));
 return;
@@ -1179,6 +1187,7 @@ return;
 
 var claimBtn=t.closest('#claimButton');
 if(claimBtn&&!claimBtn.disabled){
+ev.preventDefault();
 unlockAudio();
 submitBingoClaim();
 return;
@@ -1186,6 +1195,7 @@ return;
 
 var fTab=t.closest('#finderSubtabs button[data-ftab]');
 if(fTab){
+ev.preventDefault();
 var tab=fTab.getAttribute('data-ftab');
 document.querySelectorAll('#finderSubtabs button').forEach(function(b){b.classList.toggle('active-subtab',b===fTab);});
 ['campaigns','winners','sources'].forEach(function(name){var pane=$('ftab-'+name);if(pane)pane.classList.toggle('hidden',name!==tab);});
@@ -1196,8 +1206,10 @@ renderFinderPresets();
 renderCartelas();
 renderCalls([]);
 showPage('home');
+setTimeout(function(){
 refreshGame().catch(function(){});
 refreshWallet().catch(function(){});
+},100);
 setInterval(function(){if(Date.now()>=winnerHoldUntil)refreshGame().catch(function(){});},2500);
 })();
 </script>
