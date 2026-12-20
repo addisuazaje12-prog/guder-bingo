@@ -426,15 +426,9 @@ showBanner(msg,false);
 if(tg&&typeof tg.showAlert==='function'){try{tg.showAlert(msg);return}catch(e){}}
 }
 function safe(v){
-    return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-        return {
-            '&':'&',
-            '<':'<',
-            '>':'>',
-            '"':'"',
-            "'":'''
-        }[c];
-    });
+return String(v==null?'':v).replace(/[&<>"']/g,function(c){
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+});
 }
 function setActiveNavTab(name){
 const btns=document.querySelectorAll('.nav button');
