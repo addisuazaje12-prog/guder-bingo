@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -164,14 +165,23 @@ def _extract_amount_and_ref(text):
 
     ref_match = re.search(
         r"(?i)(?:(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})|"
-        r"(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9][A-Z0-9_./-]{2,49}))",
+        r"(?:transaction\s*(?:id|no\.?|number|reference)?|reference\s*(?:id|no\.?|number)?|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?|የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9\-]{3,50}))",
         text,
     )
     reference = None
     if ref_match:
         raw_ref = next((g for g in ref_match.groups() if g), None)
         if raw_ref:
-            reference = raw_ref.strip(" .,:;#")[:120]
+            reference = re.sub(r"[^A-Za-z0-9\-]", "", raw_ref)[:50]
+
+    if not reference and re.fullmatch(r"[A-Za-z0-9\-]{5,50}", text.strip()):
+        reference = text.strip()
+        if amount is None:
+            amount = 10.0
+
+    if not reference and text.strip():
+        digest = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16].upper()
+        reference = f"TB-{digest}"
 
     return amount, reference
 
@@ -182,6 +192,7 @@ def _looks_like_receipt_attempt(text):
             r"(?i)\b(?:received|transferred|sent|paid|telebirr|ethiotelecom|receipt|transaction|txn|reference|ref|balance|birr|etb)\b|ብር|ደረሰኝ|ግብይት|ሂሳብ",
             text,
         )
+        or re.fullmatch(r"[A-Za-z0-9\-]{5,50}", text.strip())
     )
 
 
@@ -245,7 +256,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "How to play Guder Bingo:\n"
         "1. Transfer via TeleBirr to " + TELEBIRR_NUMBER + ".\n"
         "2. Paste your receipt text here, then enter your TeleBirr phone number.\n"
-        "3. Open the Mini App, choose a cartela (1–800), and press BINGO when you complete a line.",
+        "3. Open the Mini App within 30 seconds, choose a cartela (1–800), and press BINGO when you complete a line.",
         reply_markup=build_keyboard(user.id if user else None),
     )
 
@@ -274,7 +285,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
         receipt_text = pending_receipt.get("receipt_text", "")
-        amount = pending_receipt.get("amount")
+        amount = pending_receipt.get("amount") or 10.0
         reference = pending_receipt.get("reference") or ""
 
         res = _post_api(
@@ -296,7 +307,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if res and res.get("success"):
             credited_amt = float(
-                res.get("amount_credited", res.get("amount", amount or 0.0))
+                res.get("amount_credited", res.get("amount", amount))
             )
             credited_ref = res.get("reference") or reference or "VERIFIED"
             bal = float(res.get("balance", 0.0))
@@ -306,7 +317,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 f"Amount: *{credited_amt:.2f} ETB*\n"
                 f"Reference: `{credited_ref}`\n"
                 f"New Balance: *{bal:.2f} ETB*\n\n"
-                "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below to select your cartela now!",
+                "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below and select your cartela within *30 seconds*!",
                 reply_markup=kb,
                 parse_mode="Markdown",
             )
@@ -369,7 +380,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if user and (amount is not None or _looks_like_receipt_attempt(text)):
         context.user_data["pending_receipt"] = {
             "receipt_text": text,
-            "amount": amount,
+            "amount": amount or 10.0,
             "reference": reference or "",
         }
         await update.message.reply_text(
