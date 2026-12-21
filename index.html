@@ -79,6 +79,10 @@ font-weight:900;letter-spacing:1px;user-select:all;-webkit-user-select:all;curso
 .card div{background:white;color:#222;text-align:center;padding:16px 2px;min-height:54px;display:flex;align-items:center;justify-content:center;border-radius:7px;font-size:15px;font-weight:800}
 .card .free{background:#ffb900;color:#172033;font-size:12px;font-weight:900}
 .card .hit{background:#19b72c;color:white}
+.card .card-cell{cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;outline:none}
+.card .card-cell.called-unmarked{background:#fff;color:#222;border:2px solid #f5bd42}
+.card .card-cell.hit{background:#19b72c;color:#fff;border:2px solid #19b72c}
+.card .card-cell.free{cursor:default}
 input,textarea,select{width:100%;padding:11px;border-radius:8px;border:1px solid var(--line);background:#111a30;color:white;margin:6px 0 10px;font-size:14px}
 label{font-size:12px;color:var(--muted)}
 .list-item{padding:9px;border-bottom:1px solid var(--line);font-size:12px;line-height:1.5}
@@ -321,182 +325,57 @@ Insufficient balance. Please deposit at least 10 ETB to select a cartela. | በ�
 </div>
 
 <div id="ftab-campaigns">
-<h3>Create Custom Campaign Invite Link</h3>
-<div class="row">
-<div>
-<label for="fCampCode">Campaign Code</label>
-<input id="fCampCode" placeholder="e.g., dil_bingo or addis_bingo_group">
-</div>
-<div>
-<label for="fCampTitle">Campaign Title</label>
-<input id="fCampTitle" placeholder="e.g., DIL Bingo Outreach">
-</div>
-</div>
-<button type="button" id="fCreateCampaignBtn" class="full">+ Generate Campaign Link | የዘመቻ ሊንክ ፍጠር</button>
-
-<h3>All 35 Bingo & Gaming Outreach Links</h3>
+<h3>Campaigns and public referral links | የማስታወቂያ እና የሪፈራል ሊንኮች</h3>
 <div class="table-wrap">
 <table>
-<thead>
-<tr>
-<th>Code</th><th>Target / Source</th><th>Guder Bingo Invite Link</th>
-<th>Invites</th><th>Regs</th><th>1st Deposit</th><th>1st Game</th><th>Returning</th><th>Capture / Copy</th>
-</tr>
-</thead>
-<tbody id="fCampaignsTable">
-<tr><td colspan="9">Loading 35 bingo links…</td></tr>
-</tbody>
-</table>
-</div>
-
-<h3>Player Referral & Conversion Attribution</h3>
-<div class="table-wrap">
-<table>
-<thead>
-<tr>
-<th>Invitee</th><th>Campaign</th><th>Referrer</th><th>Stage</th>
-<th>1st Deposit</th><th>1st Game</th><th>Returning</th><th>Updated</th>
-</tr>
-</thead>
-<tbody id="fReferralsTable">
-<tr><td colspan="8">No referral attribution events yet.</td></tr>
-</tbody>
+<thead><tr><th>Campaign</th><th>Link</th><th>Status</th><th>Action</th></tr></thead>
+<tbody id="fCampaignsTable"><tr><td colspan="4">Loading campaigns…</td></tr></tbody>
 </table>
 </div>
 </div>
 
 <div id="ftab-winners" class="hidden">
-<h3>Quick Capture from 35 Links (Paste Text / OCR)</h3>
-<label for="fLinkPreset">Select Outreach Link (1–35)</label>
-<select id="fLinkPreset">
-<option value="">-- Choose a link to prefill source & post URL --</option>
-</select>
-<label for="fRawExtract">Paste Winner Post / OCR Text</label>
-<textarea id="fRawExtract" rows="3" placeholder="Paste announcement text containing @handle, winner name, 09.../07.../251... phone, or cartela/prize..."></textarea>
-<button type="button" id="fExtractAndRecordBtn" class="secondary full">⚡ Extract & Record Winners | አውጣና መዝግብ</button>
-
-<h3>Log Public Winner Announcement (Text / OCR)</h3>
-<div class="row">
-<div>
-<label for="fAnnSource">Source Name</label>
-<input id="fAnnSource" list="finderSourceOptions" placeholder="e.g., #01 Addis Bingo Group">
-<datalist id="finderSourceOptions"></datalist>
-</div>
-<div>
-<label for="fAnnHandle">Winner Name / Handle</label>
-<input id="fAnnHandle" placeholder="e.g., @player_name or Winner Name">
-</div>
-<div>
-<label for="fAnnPhone">Phone Number | ስልክ ቁጥር</label>
-<input id="fAnnPhone" type="tel" placeholder="e.g., 0913706670">
-</div>
-</div>
-<div class="row">
-<div>
-<label for="fAnnPrize">Prize / Cartela Info</label>
-<input id="fAnnPrize" placeholder="e.g., Cartela #42 • 450 ETB">
-</div>
-<div>
-<label for="fAnnMode">Source Type</label>
-<select id="fAnnMode">
-<option value="Text">Text</option>
-<option value="Image / OCR">Image / OCR</option>
-</select>
-</div>
-</div>
-<label for="fAnnLink">Post Link (Optional)</label>
-<input id="fAnnLink" placeholder="https://t.me/...">
-<button type="button" id="fAddAnnouncementBtn" class="full">+ Record Public Winner | አሸናፊ መዝግብ</button>
-
-<h3>Observed Public Winners & Repeat Frequency (Deduplicated)</h3>
+<h3>Public winners | በይፋ የታወጁ አሸናፊዎች</h3>
 <div class="table-wrap">
 <table class="winners-table">
-<thead>
-<tr>
-<th>Source</th><th>Winner / Phone</th><th>Prize / Info</th>
-<th>Type</th><th>Repeat Status</th><th>Review</th><th>Recorded</th>
-</tr>
-</thead>
-<tbody id="fAnnouncementsTable">
-<tr><td colspan="7">No public winner announcements recorded yet.</td></tr>
-</tbody>
+<thead><tr><th>Source</th><th>Name / Public handle</th><th>Prize</th><th>Type</th><th>Repeat</th><th>Status</th><th>Date</th></tr></thead>
+<tbody id="fWinnersTable"><tr><td colspan="7">Loading public winners…</td></tr></tbody>
 </table>
 </div>
 </div>
 
 <div id="ftab-sources" class="hidden">
-<h3>Add or Update Public Bingo Source</h3>
-<div class="row">
-<div>
-<label for="fSrcName">Channel / Group / Bot Name</label>
-<input id="fSrcName" placeholder="e.g., #12 DIL Bingo">
-</div>
-<div>
-<label for="fSrcType">Type</label>
-<input id="fSrcType" value="Telegram Channel / Group">
-</div>
-<div>
-<label for="fSrcAudience">Audience</label>
-<select id="fSrcAudience">
-<option value="High">High</option>
-<option value="Medium" selected>Medium</option>
-<option value="Low">Low</option>
-</select>
-</div>
-</div>
-<button type="button" id="fAddSourceBtn" class="full">+ Save Source | ምንጭ አስቀምጥ</button>
-
-<h3>Monitored Sources (35 Targets + Top Audiences)</h3>
+<h3>Monitored sources | የሚከታተሉ ምንጮች</h3>
 <div class="table-wrap">
 <table>
-<thead>
-<tr><th>Name</th><th>Type</th><th>Audience</th><th>Status</th><th>Last Seen</th></tr>
-</thead>
-<tbody id="fSourcesTable">
-<tr><td colspan="5">Loading sources…</td></tr>
-</tbody>
+<thead><tr><th>Source</th><th>Public link</th><th>Type</th><th>Status</th></tr></thead>
+<tbody id="fSourcesTable"><tr><td colspan="4">Loading sources…</td></tr></tbody>
 </table>
 </div>
 </div>
 </div>
 
 <h3>Registered players | የተመዘገቡ ተጫዋቾች</h3>
-<button type="button" id="copyAllPlayerPhonesBtn" class="secondary" style="margin-bottom:8px">Copy all player phones | ሁሉንም የተጫዋች ስልኮች ቅዳ</button>
 <div class="table-wrap">
 <table>
-<thead><tr><th>Telegram ID</th><th>Name</th><th>Phone</th><th>Balance</th></tr></thead>
-<tbody id="mPlayersTable"><tr><td colspan="4">Loading players…</td></tr></tbody>
+<thead><tr><th>Player</th><th>Telegram ID</th><th>Phone</th><th>Balance</th><th>Status</th></tr></thead>
+<tbody id="mPlayersTable"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
 </div>
 
-<h3>Deposits history | የገቢ ደረሰኞች</h3>
-<div id="mDepositList" class="status">No deposits</div>
-
-<h3>Winner prize payouts | የአሸናፊዎች ሽልማት መላኪያ</h3>
-<div id="mWinnerPayouts" class="status">No winner payouts yet</div>
-
-<h3>Winners register | የአሸናፊዎች መዝገብ</h3>
-<button type="button" id="copyAllWinnerPhonesBtn" class="secondary" style="margin-bottom:8px">Copy all winner phones | ሁሉንም የአሸናፊ ስልኮች ቅዳ</button>
+<h3>Deposits | ገቢዎች</h3>
 <div class="table-wrap">
 <table>
-<thead><tr><th>No.</th><th>Winner</th><th>Phone</th><th>Session</th><th>Cartela</th><th>Prize amount</th><th>Date</th></tr></thead>
-<tbody id="mWinnerTable"><tr><td colspan="7">No winners yet</td></tr></tbody>
+<thead><tr><th>Player</th><th>Amount</th><th>Reference</th><th>Status</th><th>Action</th></tr></thead>
+<tbody id="mDepositsTable"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
 </div>
 
-<h3>Game rooms | የጨዋታ ዙሮች</h3>
+<h3>Winners | አሸናፊዎች</h3>
 <div class="table-wrap">
 <table>
-<thead><tr><th>Room</th><th>Status</th><th>Selections</th><th>Called numbers</th><th>Start time</th></tr></thead>
-<tbody id="mRoomsTable"><tr><td colspan="5">Loading rooms…</td></tr></tbody>
-</table>
-</div>
-
-<h3>Payment / wallet transactions | የክፍያና የሂሳብ እንቅስቃሴ</h3>
-<div class="table-wrap">
-<table>
-<thead><tr><th>Transaction</th><th>Player</th><th>Type</th><th>Amount</th><th>Reference</th><th>Date</th></tr></thead>
-<tbody id="mTransactions"><tr><td colspan="6">No transactions</td></tr></tbody>
+<thead><tr><th>Player</th><th>Cartela</th><th>Prize</th><th>Phone</th><th>Date</th></tr></thead>
+<tbody id="mWinnersTable"><tr><td colspan="5">Loading…</td></tr></tbody>
 </table>
 </div>
 
@@ -579,6 +458,11 @@ var dismissedWinnerRoom=null;
 var seenCalls=new Set();
 var callAudio=Promise.resolve();
 var managerRefreshBusy=false;
+var manualMarks=new Set();
+var manualMarksRoom=null;
+var manualMarksCartela=null;
+var winnerHideTimer=null;
+var lastWinnerRoom=null;
 var cartelaSubmitting=false;
 var walletRefreshBusy=false;
 var gameRefreshBusy=false;
@@ -659,10 +543,10 @@ try{tg.showAlert(msg);}catch(e){}
 function safe(v){
 var apos='&'+'#'+39+';';
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-if(c==='&')return '&';
-if(c==='<')return '<';
-if(c==='>')return '>';
-if(c==='"')return '"';
+if(c==='&')return '&amp;';
+if(c==='<')return '&lt;';
+if(c==='>')return '&gt;';
+if(c==='"')return '&quot;';
 return apos;
 });
 }
@@ -946,30 +830,99 @@ else{$('lastCall').textContent='Waiting for first number | የመጀመሪያ �
 }
 }
 
+function hasCompletedLine(numbers,marks){
+if(!Array.isArray(numbers)||numbers.length!==5)return false;
+function markedAt(r,c){
+var row=numbers[r]||[];var v=row[c];
+return String(v).toUpperCase()==='FREE'||marks.has(String(Number(v)));
+}
+for(var r=0;r<5;r++){
+var ok=true;for(var c=0;c<5;c++)if(!markedAt(r,c)){ok=false;break;}
+if(ok)return true;
+}
+for(var c2=0;c2<5;c2++){
+var ok2=true;for(var r2=0;r2<5;r2++)if(!markedAt(r2,c2)){ok2=false;break;}
+if(ok2)return true;
+}
+var d1=true,d2=true;
+for(var k=0;k<5;k++){if(!markedAt(k,k))d1=false;if(!markedAt(k,4-k))d2=false;}
+return d1||d2;
+}
+
 function makeCardElement(numbers,calls){
-var wrapper=document.createElement('div');var headerRow=document.createElement('div');headerRow.className='card-letters';
+var wrapper=document.createElement('div');
+var headerRow=document.createElement('div');headerRow.className='card-letters';
 ['B','I','N','G','O'].forEach(function(ch){var h=document.createElement('div');h.textContent=ch;headerRow.appendChild(h);});
-var grid=document.createElement('div');grid.className='card';var called=new Set((calls||[]).map(Number));
-(Array.isArray(numbers)?numbers:[]).forEach(function(row){
+var grid=document.createElement('div');grid.className='card';
+var called=new Set((calls||[]).map(Number));
+(Array.isArray(numbers)?numbers:[]).forEach(function(row,r){
 if(!Array.isArray(row))return;
-row.forEach(function(v){
+row.forEach(function(v,c){
 var cell=document.createElement('div');cell.textContent=v;
-if(String(v).toUpperCase()==='FREE')cell.classList.add('free');
-else if(called.has(Number(v)))cell.classList.add('hit');
+if(String(v).toUpperCase()==='FREE'){cell.classList.add('free');}
+else{
+var n=Number(v);cell.classList.add('card-cell');cell.setAttribute('role','button');cell.setAttribute('tabindex','0');
+cell.setAttribute('data-card-number',String(n));cell.setAttribute('data-card-row',String(r));cell.setAttribute('data-card-col',String(c));
+if(called.has(n))cell.classList.add('called-unmarked');
+if(manualMarks.has(String(n)))cell.classList.add('hit');
+}
 grid.appendChild(cell);
 });
 });
 wrapper.append(headerRow,grid);return wrapper;
 }
 
+function updateClaimAvailability(card){
+var btn=$('claimButton');if(!btn)return;
+var running=window.game&&(['RUNNING','PLAYING'].indexOf(String(window.game.game_status||'').toUpperCase())!==-1);
+btn.disabled=!(running&&card&&hasCompletedLine(card.numbers,manualMarks));
+}
+
+function toggleManualNumber(cell){
+if(!cell||!window.game||!window.game.cartela)return;
+var n=Number(cell.getAttribute('data-card-number'));
+var called=new Set((window.game.called_numbers||[]).map(Number));
+if(!called.has(n)){notify('This number has not been called yet. | ይህ ቁጥር ገና አልተጠራም።');return;}
+var room=String(window.game.room_id||window.game.game_id||'');
+var cardNo=String(window.game.cartela.cartela_no||'');
+if(manualMarksRoom!==room||manualMarksCartela!==cardNo){manualMarks.clear();manualMarksRoom=room;manualMarksCartela=cardNo;}
+var key=String(n);
+if(manualMarks.has(key)){manualMarks.delete(key);cell.classList.remove('hit');cell.classList.add('called-unmarked');}
+else{manualMarks.add(key);cell.classList.add('hit');cell.classList.remove('called-unmarked');}
+updateClaimAvailability(window.game.cartela);
+}
+
 function renderMyCard(card,calls){
 var el=$('myCard');if(!el)return;el.innerHTML='';
-if(!card){el.textContent='No cartela selected yet. | ካርቴላ አልመረጡም።';if($('claimButton'))$('claimButton').disabled=true;return;}
+if(!card){manualMarks.clear();manualMarksRoom=null;manualMarksCartela=null;el.textContent='No cartela selected yet. | ካርቴላ አልመረጡም።';if($('claimButton'))$('claimButton').disabled=true;return;}
+var room=String(window.game&&(window.game.room_id||window.game.game_id)||'');
+var cardNo=String(card.cartela_no||'');
+if(manualMarksRoom!==room||manualMarksCartela!==cardNo){manualMarks.clear();manualMarksRoom=room;manualMarksCartela=cardNo;}
 var title=document.createElement('div');title.className='playing-card-title';
 var bingoSpan=document.createElement('span');bingoSpan.className='bingo-red';bingoSpan.textContent='BINGO';
 var cardLabel=document.createElement('span');cardLabel.textContent='• Cartela #'+Number(card.cartela_no);
-title.append(bingoSpan,cardLabel);el.append(title,makeCardElement(card.numbers,calls));
-if($('claimButton'))$('claimButton').disabled=!(window.game&&(window.game.game_status==='RUNNING'||window.game.game_status==='PLAYING'));
+title.append(bingoSpan,cardLabel);
+el.append(title,makeCardElement(card.numbers,calls));
+updateClaimAvailability(card);
+}
+
+function renderWinnerScreen(d){
+var status=String(d.game_status||'').toUpperCase();
+var room=String(d.room_id||d.game_id||'');
+if(status!=='COMPLETED'&&status!=='FINISHED'&&status!=='ENDED')return;
+if(!room||lastWinnerRoom===room||dismissedWinnerRoom===room)return;
+var list=Array.isArray(d.winners)?d.winners:[];
+var winner=list[0]||{};
+var name=winner.winner_name||winner.winner||d.winner_name||d.winner||'Winner';
+var cartela=winner.cartela_no||winner.cartela||d.winner_cartela||'--';
+var prize=winner.prize_amount!=null?winner.prize_amount:(d.prize_amount!=null?d.prize_amount:null);
+if($('winnerName'))$('winnerName').textContent=name;
+if($('winnerPrize'))$('winnerPrize').textContent='Cartela #'+cartela+(prize!=null?' • Prize: '+money(prize)+' ETB':'')+' | አሸናፊ';
+if($('winnerScreen'))$('winnerScreen').classList.remove('hidden');
+lastWinnerRoom=room;
+if(winnerHideTimer)clearTimeout(winnerHideTimer);
+if(audioUnlocked){callAudio=callAudio.then(function(){return playAudioFile('bingo.mp3');}).then(function(){return playAudioFile('classical_victory.mp3');});}
+winnerHideTimer=setTimeout(function(){if($('winnerScreen'))$('winnerScreen').classList.add('hidden');dismissedWinnerRoom=room;},5000);
 }
 
 function renderWinners(list){
@@ -992,6 +945,7 @@ try{
 var d=await api(withUidQuery('/api/game/state'));
 window.game=d;
 var status=String(d.game_status||'OPEN').toUpperCase();
+if(status!=='COMPLETED'&&status!=='FINISHED'&&status!=='ENDED'){if($('winnerScreen'))$('winnerScreen').classList.add('hidden');}
 document.body.classList.toggle('phase-open',status==='OPEN'||status==='REGISTRATION'||status==='WAITING');
 document.body.classList.toggle('phase-running',status==='RUNNING'||status==='PLAYING'||status==='PREPARING');
 if($('phase'))$('phase').textContent=status;
@@ -1011,6 +965,7 @@ processNewCalls(d.room_id||d.game_id,called);
 renderCalls(called);
 renderMyCard(d.cartela,called);
 renderWinners(d.winners||[]);
+renderWinnerScreen(d);
 }catch(e){
 if($('gameStatus'))$('gameStatus').textContent='Status error: '+e.message;
 }finally{gameRefreshBusy=false;}
@@ -1072,96 +1027,81 @@ if(!silent)notify('Phone number saved | ስልክ ቁጥር ተቀምጧል');
 }
 
 async function refreshHistory(){
-var el=$('historyList');if(!el)return;
 try{
 var d=await api(withUidQuery('/api/history'));
-var list=(Array.isArray(d.winners)&&d.winners.length)?d.winners:getWinnersRegistry();
-if(!list.length){el.textContent='No game history yet. | የጨዋታ ታሪክ የለም።';return;}
-el.innerHTML=list.map(function(w){
-var phone=lookupPlayerEntry(w.user_id||w.telegram_id,w.phone_number||w.phone).phone||'Not recorded';
-return '<div class="list-item">Round #'+safe(w.room_id)+' • <b>'+safe(w.winner_name||'Player')+'</b> • Cartela #'+safe(w.cartela_no)+' • Phone: '+safe(phone)+' • '+money(w.prize_amount)+' ETB • '+safe(w.created_at||'')+'</div>';
-}).join('');
-}catch(e){el.textContent='History error: '+e.message;}
+var list=Array.isArray(d.history)?d.history:(Array.isArray(d.results)?d.results:[]);
+$('historyList').innerHTML='';
+if(!list.length){$('historyList').textContent='No game history yet. | የጨዋታ ታሪክ የለም።';return;}
+list.forEach(function(item){
+var div=document.createElement('div');div.className='list-item';
+div.textContent='Game '+(item.room_id||item.game_id||'--')+' • '+(item.result||item.status||'Completed')+' • '+(item.created_at||item.date||'');
+$('historyList').appendChild(div);
+});
+}catch(e){$('historyList').textContent='History unavailable: '+e.message;}
 }
 
-function renderFinderCampaigns(campaigns){
-var tb=$('fCampaignsTable');if(!tb)return;
-cachedCampaigns=Array.isArray(campaigns)?campaigns:[];
-if(!cachedCampaigns.length){tb.innerHTML='<tr><td colspan="9">No campaigns</td></tr>';return;}
-tb.innerHTML=cachedCampaigns.map(function(c){
-var link=BOT+'?start=camp_'+encodeURIComponent(c.code||'');
-return '<tr><td>'+safe(c.code)+'</td><td>'+safe(c.title||c.source_name||'')+'</td><td>'+safe(link)+'</td><td>'+(c.invites||0)+'</td><td>'+(c.registrations||0)+'</td><td>'+(c.first_deposits||0)+'</td><td>'+(c.first_games||0)+'</td><td>'+(c.returning||0)+'</td><td><button type="button" class="secondary copy-btn" data-copy-phone="'+safe(link)+'" data-copy-label="Invite link">Copy</button></td></tr>';
-}).join('');
+function renderManagerOverview(d){
+var o=d.overview||d;
+if($('mPlayers'))$('mPlayers').textContent=compactNum(o.players_count||o.total_players||0);
+if($('mDeposits'))$('mDeposits').textContent=compactNum(o.deposits_count||o.total_deposits_count||0);
+if($('mWinners'))$('mWinners').textContent=compactNum(o.winners_count||o.total_winners||0);
+if($('mTotalDeposits'))$('mTotalDeposits').textContent=money(o.total_deposits||0)+' ETB';
+if($('mTotalBalance'))$('mTotalBalance').textContent=money(o.total_balance||0)+' ETB';
+if($('mRoom'))$('mRoom').textContent='Game: '+(o.game_status||'--')+' • Room: '+(o.room_id||'--');
+}
+
+function renderManagerTables(d){
+var players=d.players||[];
+var deposits=d.deposits||[];
+var winners=d.winners||[];
+if($('mPlayersTable'))$('mPlayersTable').innerHTML=players.map(function(p){
+return '<tr><td>'+safe(p.first_name||p.name||'Player')+'</td><td>'+safe(p.telegram_id||p.user_id||'')+'</td><td>'+safe(p.phone_number||p.phone||'')+'</td><td>'+money(p.balance||0)+'</td><td>'+safe(p.status||'Active')+'</td></tr>';
+}).join('')||'<tr><td colspan="5">No players found</td></tr>';
+if($('mDepositsTable'))$('mDepositsTable').innerHTML=deposits.map(function(a){
+var id=a.id||a.deposit_id||'';
+return '<tr><td>'+safe(a.first_name||a.player_name||'Player')+'</td><td>'+money(a.amount||0)+'</td><td>'+safe(a.payer_reference||a.reference||'')+'</td><td>'+safe(a.status||'Pending')+'</td><td>'+(String(a.status||'').toLowerCase()==='pending'?'<button type="button" class="secondary" data-approve-deposit="'+safe(id)+'">Approve</button>':'--')+'</td></tr>';
+}).join('')||'<tr><td colspan="5">No deposits found</td></tr>';
+if($('mWinnersTable'))$('mWinnersTable').innerHTML=winners.map(function(w){
+return '<tr><td>'+safe(w.winner_name||w.player_name||'Player')+'</td><td>'+safe(w.cartela_no||'--')+'</td><td>'+money(w.prize_amount||0)+'</td><td>'+safe(w.phone_number||w.phone||'')+'</td><td>'+safe(w.created_at||'')+'</td></tr>';
+}).join('')||'<tr><td colspan="5">No winners found</td></tr>';
+}
+
+function renderFinderData(d){
+var sources=d.sources||[];
+var winners=deduplicateAnnouncements(d.public_winners||d.winners||[]);
+var campaigns=d.campaigns||[];
+cachedCampaigns=campaigns;
+if($('fSourcesCount'))$('fSourcesCount').textContent=compactNum(sources.length);
+if($('fWinnersCount'))$('fWinnersCount').textContent=compactNum(winners.length);
+if($('fRepeatCount'))$('fRepeatCount').textContent=compactNum(winners.filter(function(x){return x.is_repeat_winner;}).length);
+if($('fCampaignsCount'))$('fCampaignsCount').textContent=compactNum(campaigns.length);
+if($('fInvitesCount'))$('fInvitesCount').textContent=compactNum(d.invites_sent||0);
+if($('fRegsCount'))$('fRegsCount').textContent=compactNum(d.new_registrations||0);
+if($('fFirstGameCount'))$('fFirstGameCount').textContent=compactNum(d.first_game_players||0);
+if($('fReturningCount'))$('fReturningCount').textContent=compactNum(d.returning_players||0);
+if($('fCampaignsTable'))$('fCampaignsTable').innerHTML=campaigns.map(function(c){
+return '<tr><td>'+safe(c.name||c.title||'Campaign')+'</td><td>'+safe(c.link||c.url||'')+'</td><td>'+safe(c.status||'Active')+'</td><td>'+(c.link||c.url?'<button type="button" class="secondary copy-btn" data-copy-phone="'+safe(c.link||c.url)+'" data-copy-label="Link">Copy</button>':'--')+'</td></tr>';
+}).join('')||'<tr><td colspan="4">No campaigns configured</td></tr>';
+if($('fSourcesTable'))$('fSourcesTable').innerHTML=sources.map(function(a){
+return '<tr><td>'+safe(a.name||a.source_name||'')+'</td><td>'+safe(a.link||a.url||'')+'</td><td>'+safe(a.type||a.source_mode||'')+'</td><td>'+safe(a.status||'')+'</td></tr>';
+}).join('')||'<tr><td colspan="4">No sources configured</td></tr>';
+if($('fWinnersTable'))$('fWinnersTable').innerHTML=winners.map(function(a){
+var ph=normalizePhone(a.phone||'');
+return '<tr><td>'+safe(a.source_name||'')+'</td><td>'+safe(a.observed_handle||'')+(ph?' • '+safe(ph)+'<button type="button" class="secondary copy-btn" data-copy-phone="'+safe(ph)+'" data-copy-label="Winner">Copy</button>':'')+'</td><td>'+safe(a.prize_text||'')+'</td><td>'+safe(a.source_mode||'Text')+'</td><td>'+(a.is_repeat_winner?'<span class="badge badge-repeat">Repeat</span>':'<span class="badge">1st</span>')+'</td><td>'+safe(a.review_status||'Pending')+'</td><td>'+safe(a.created_at||'')+'</td></tr>';
+}).join('')||'<tr><td colspan="7">No public winner announcements recorded yet.</td></tr>';
 }
 
 async function runManagerRefresh(force){
 if(managerRefreshBusy&&!force)return;
-if(!normalizePinValue(managerPin))return;
 managerRefreshBusy=true;
 try{
 var d=await api(withPinQuery('/api/manager/overview'));
-if($('mPlayers'))$('mPlayers').textContent=String(d.players_count||0);
-if($('mDeposits'))$('mDeposits').textContent=String(d.deposits_count||0);
-if($('mWinners'))$('mWinners').textContent=String(d.winners_count||0);
-if($('mTotalDeposits'))$('mTotalDeposits').textContent=money(d.total_deposits||0)+' ETB';
-if($('mTotalBalance'))$('mTotalBalance').textContent=money(d.total_balance||0)+' ETB';
-
-var apiPlayers=Array.isArray(d.players)?d.players:[];
-var regMap=getPlayersRegistry();
-var mergedPlayers=apiPlayers.slice();
-var seenIds=new Set(apiPlayers.map(function(p){return String(p.telegram_id||p.user_id||'');}));
-Object.keys(regMap).forEach(function(k){if(k!=='self'&&!seenIds.has(k))mergedPlayers.push(regMap[k]);});
-lastPlayerPhones=[];
-if($('mPlayersTable')){
-$('mPlayersTable').innerHTML=mergedPlayers.length?mergedPlayers.map(function(p){
-var uid=p.telegram_id||p.user_id||'';
-var entry=lookupPlayerEntry(uid,p.phone_number||p.phone);
-var phone=entry.phone;var name=p.first_name||entry.name||'';
-if(uid)recordPlayerIdentity(uid,name,phone,p.balance,false);
-if(phone)lastPlayerPhones.push(phone);
-var phoneCell=phone?safe(phone)+'<button type="button" class="secondary copy-btn" data-copy-phone="'+safe(phone)+'" data-copy-label="Player">Copy</button>':'<span class="small">Not recorded</span>';
-return '<tr><td>'+safe(uid)+'</td><td>'+safe(name)+'</td><td>'+phoneCell+'</td><td>'+money(p.balance)+' ETB</td></tr>';
-}).join(''):'<tr><td colspan="4">No players</td></tr>';
-}
-
-var deposits=d.deposits||[];
-if($('mDepositList')){
-$('mDepositList').innerHTML=deposits.length?deposits.map(function(dep){
-var id=dep.deposit_id||dep.id;var pending=dep.status==='PROVISIONAL'||dep.status==='PENDING';
-return '<div class="list-item">#'+safe(id)+' • User '+safe(dep.user_id||dep.telegram_id)+' • '+money(dep.amount)+' ETB • <b>'+safe(dep.status)+'</b> '+(pending?'<button type="button" data-approve-deposit="'+safe(id)+'">Approve</button>':'')+'</div>';
-}).join(''):'No deposits';
-}
-
-var apiWinners=Array.isArray(d.winners)?d.winners:[];
-apiWinners.forEach(function(w){
-var phone=lookupPlayerEntry(w.user_id||w.telegram_id,w.phone_number||w.phone).phone;
-recordWinnerIdentity({room_id:w.room_id,winner_name:w.winner_name||w.winner||'Player',phone_number:phone,cartela_no:w.cartela_no||w.cartela||'--',prize_amount:w.prize_amount,created_at:w.created_at||w.date||''});
-});
-var winners=apiWinners.length?apiWinners:getWinnersRegistry();
-lastWinnerPhones=[];
-if($('mWinnerTable')){
-$('mWinnerTable').innerHTML=winners.length?winners.map(function(w,i){
-var phone=lookupPlayerEntry(w.user_id||w.telegram_id,w.phone_number||w.phone).phone;
-if(phone)lastWinnerPhones.push(phone);
-var phoneCell=phone?safe(phone)+'<button type="button" class="secondary copy-btn" data-copy-phone="'+safe(phone)+'" data-copy-label="Winner">Copy</button>':'<span class="small">Not recorded</span>';
-return '<tr><td>'+(i+1)+'</td><td>'+safe(w.winner_name||w.winner||'Player')+'</td><td>'+phoneCell+'</td><td>#'+safe(w.room_id)+'</td><td>#'+safe(w.cartela_no||w.cartela||'--')+'</td><td>'+money(w.prize_amount)+' ETB</td><td>'+safe(w.created_at||w.date||'')+'</td></tr>';
-}).join(''):'<tr><td colspan="7">No winners yet</td></tr>';
-}
-
-if(d.finder){
-if($('fSourcesCount'))$('fSourcesCount').textContent=String(d.finder.sources_count||0);
-if($('fWinnersCount'))$('fWinnersCount').textContent=String(d.finder.winners_count||0);
-if($('fRepeatCount'))$('fRepeatCount').textContent=String(d.finder.repeat_count||0);
-if($('fCampaignsCount'))$('fCampaignsCount').textContent=String((d.finder.campaigns||[]).length||0);
-renderFinderCampaigns(d.finder.campaigns||[]);
-var deduped=deduplicateAnnouncements(d.finder.announcements||[]);
-if($('fAnnouncementsTable')){
-$('fAnnouncementsTable').innerHTML=deduped.length?deduped.map(function(a){
-var ph=normalizePhone(a.phone||'');
-return '<tr><td>'+safe(a.source_name||'')+'</td><td>'+safe(a.observed_handle||'')+(ph?' • '+safe(ph)+'<button type="button" class="secondary copy-btn" data-copy-phone="'+safe(ph)+'" data-copy-label="Winner">Copy</button>':'')+'</td><td>'+safe(a.prize_text||'')+'</td><td>'+safe(a.source_mode||'Text')+'</td><td>'+(a.is_repeat_winner?'<span class="badge badge-repeat">Repeat</span>':'<span class="badge">1st</span>')+'</td><td>'+safe(a.review_status||'Pending')+'</td><td>'+safe(a.created_at||'')+'</td></tr>';
-}).join(''):'<tr><td colspan="7">No public winner announcements recorded yet.</td></tr>';
-}
-}
+renderManagerOverview(d);
+renderManagerTables(d);
+renderFinderData(d);
+if($('mLiveGame'))$('mLiveGame').textContent='Room: '+(d.room_id||'--')+' • Status: '+(d.game_status||'--')+' • Players: '+compactNum(d.players_count||0);
+if($('mSystem'))$('mSystem').textContent='Backend connected | የጀርባ ስርዓቱ ተገናኝቷል';
+if($('managerMessage'))$('managerMessage').classList.add('hidden');
 if($('managerRefreshStatus'))$('managerRefreshStatus').textContent='Updated: '+new Date().toLocaleTimeString();
 }catch(e){
 var msg=$('managerMessage');if(msg){msg.textContent='Manager error: '+e.message;msg.classList.remove('hidden');msg.classList.add('bad');}
@@ -1176,6 +1116,8 @@ if($('navInviteBtn'))$('navInviteBtn').addEventListener('click',function(e){e.pr
 
 document.addEventListener('click',function(ev){
 unlockAudio();
+var cardCell=ev.target.closest('.card-cell');
+if(cardCell){toggleManualNumber(cardCell);return;}
 var target=ev.target.closest('button,[data-cartela],[data-approve-deposit],[data-copy-phone],[data-ftab]');
 if(!target)return;
 if(target.hasAttribute('data-copy-phone')){copyText(target.getAttribute('data-copy-phone'),target.getAttribute('data-copy-label')||'Phone');return;}
@@ -1189,6 +1131,10 @@ api('/api/manager/deposits/'+encodeURIComponent(id)+'/approve',{method:'POST',bo
 .then(function(){notify('Deposit approved');return Promise.all([runManagerRefresh(true),syncWalletAndGame(true)]);})
 .catch(function(e){notify(e.message);});
 }
+});
+
+document.addEventListener('keydown',function(ev){
+if((ev.key==='Enter'||ev.key===' ')&&ev.target&&ev.target.classList&&ev.target.classList.contains('card-cell')){ev.preventDefault();toggleManualNumber(ev.target);}
 });
 
 if($('copyAllPlayerPhonesBtn'))$('copyAllPlayerPhonesBtn').addEventListener('click',function(){
@@ -1209,7 +1155,7 @@ if($('copyTelebirrBtn'))$('copyTelebirrBtn').addEventListener('click',function()
 if($('telebirrNumber'))$('telebirrNumber').addEventListener('click',function(){copyText(TELEBIRR_NUMBER,'TeleBirr');});
 if($('startPlayButton'))$('startPlayButton').addEventListener('click',function(){unlockAudio();syncWalletAndGame(true);});
 if($('testSoundButton'))$('testSoundButton').addEventListener('click',testAmharicSound);
-if($('closeWinnerBtn'))$('closeWinnerBtn').addEventListener('click',function(){dismissedWinnerRoom=window.game&&window.game.room_id;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');});
+if($('closeWinnerBtn'))$('closeWinnerBtn').addEventListener('click',function(){dismissedWinnerRoom=String((window.game&&(window.game.room_id||window.game.game_id))||'');if(winnerHideTimer)clearTimeout(winnerHideTimer);if($('winnerScreen'))$('winnerScreen').classList.add('hidden');});
 if($('claimButton'))$('claimButton').addEventListener('click',claimBingo);
 if($('refreshWalletBtn'))$('refreshWalletBtn').addEventListener('click',function(){syncWalletAndGame(true);});
 if($('savePhoneBtn'))$('savePhoneBtn').addEventListener('click',function(){savePhone(false);});
