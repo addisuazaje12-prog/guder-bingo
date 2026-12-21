@@ -383,11 +383,14 @@ return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
 function compactNum(n){var v=Number(n);return Number.isFinite(v)?(Number.isInteger(v)?String(v):v.toFixed(2)):'0';}
+
+/* FIXED: the previous malformed apostrophe entry caused the entire script to stop. */
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
 });
 }
+
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){
 document.querySelectorAll('.nav button').forEach(function(b){
@@ -1006,6 +1009,8 @@ var msg=$('managerMessage');
 if(msg){msg.textContent=e.message;msg.classList.remove('hidden','good');msg.classList.add('bad');}
 }
 }
+
+/* BUTTON EVENT HANDLERS */
 function wireEvents(){
 $('welcomeStartBtn').onclick=function(){showPage('play');};
 $('navGameBtn').onclick=function(){showPage('play');};
@@ -1053,18 +1058,25 @@ $('managerLoginBtn').onclick=function(){loadManager();};
 $('managerRefreshBtn').onclick=function(){loadManager();};
 $('managerLogoutBtn').onclick=function(){managerPin='';cachedManagerOverview=null;$('managerData').classList.add('hidden');$('managerLogin').classList.remove('hidden');};
 $('closeWinnerBtn').onclick=closeWinnerScreenAndReturn;
+
 document.addEventListener('pointerdown',unlockAudio,{passive:true});
 document.addEventListener('visibilitychange',function(){if(!document.hidden){refreshWallet();refreshGame();if(managerPin)loadManager();}});
 window.addEventListener('focus',function(){refreshWallet();refreshGame();if(managerPin)loadManager();});
 }
+
+/* Ensure the button handlers are attached after the HTML has loaded. */
 wireEvents();
+
 if(tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user){
 var u=tg.initDataUnsafe.user;
 $('playerName').textContent='Player: '+((u.first_name||'')+' '+(u.last_name||'')).trim();
 }else $('playerName').textContent='Guder Bingo Player';
+
 var initialPhone=getSavedPhoneForUid(getActiveUid());
 if(initialPhone&&$('playerPhone'))$('playerPhone').value=initialPhone;
-refreshWallet();refreshGame();
+
+refreshWallet();
+refreshGame();
 pollTimer=setInterval(function(){refreshGame();refreshWallet();},2500);
 })();
 </script>
