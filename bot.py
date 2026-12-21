@@ -26,7 +26,10 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.environ.get(
     "WEBAPP_URL", "https://web-production-65e06d25.up.railway.app"
 ).strip()
-API_BASE_URL = os.environ.get("API_BASE_URL", WEBAPP_URL).strip().rstrip("/")
+API_BASE_URL = os.environ.get(
+    "API_BASE_URL",
+    "https://guder-bingo-server.onrender.com" if "guder-bingo" in WEBAPP_URL else WEBAPP_URL,
+).strip().rstrip("/")
 BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
 TELEBIRR_NUMBER = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
 
@@ -200,18 +203,21 @@ async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     start_param = "_".join(context.args).strip() if context.args else ""
 
     if user and start_param:
-        _post_api(
-            "/api/finder/track",
-            {
-                "event_type": "START",
-                "start_param": start_param,
-                "campaign_code": start_param,
-                "telegram_id": str(user.id),
-                "user_id": str(user.id),
-                "first_name": user.first_name or "",
-                "username": user.username or "",
-            },
-        )
+        try:
+            _post_api(
+                "/api/finder/track",
+                {
+                    "event_type": "START",
+                    "start_param": start_param,
+                    "campaign_code": start_param,
+                    "telegram_id": str(user.id),
+                    "user_id": str(user.id),
+                    "first_name": user.first_name or "",
+                    "username": user.username or "",
+                },
+            )
+        except Exception:
+            pass
 
     source_note = f"\nSource / Campaign: `{start_param}`" if start_param else ""
     msg = (
@@ -283,6 +289,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "receipt": receipt_text,
                 "amount": amount,
                 "payer_reference": reference,
+                "credit_now": True,
             },
         )
         context.user_data.pop("pending_receipt", None)
