@@ -374,11 +374,20 @@ return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
 function compactNum(n){var v=Number(n);return Number.isFinite(v)?(Number.isInteger(v)?String(v):v.toFixed(2)):'0';}
+
+/* FIXED: corrected escaping function; the previous version caused a JavaScript syntax error. */
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+return {
+'&':'&amp;',
+'<':'&lt;',
+'>':'&gt;',
+'"':'&quot;',
+"'":'&#39;'
+}[c];
 });
 }
+
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){
 document.querySelectorAll('.nav button').forEach(function(b){
