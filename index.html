@@ -72,7 +72,6 @@ label{font-size:12px;color:var(--muted)}
 .nav{position:fixed;z-index:100001;left:50%;transform:translateX(-50%);bottom:calc(9px + env(safe-area-inset-bottom));width:calc(100% - 24px);max-width:980px;display:flex;gap:3px;margin:0;padding:5px;background:#2c1d3b;border-radius:12px;box-shadow:0 3px 12px #0007;pointer-events:auto}
 .nav button{flex:1;min-width:0;padding:11px 3px;font-size:11px;white-space:normal;background:transparent;color:white;touch-action:manipulation}
 .nav button:active,.nav button.active-tab{background:#59416d}
-#home{display:none!important}
 #play{background:transparent;border:0;padding:0;margin:0}
 #play>h2{display:none}
 #play .row{background:white;color:#242033;border-radius:12px;padding:10px 5px;margin-bottom:12px}
@@ -142,7 +141,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <button type="button" id="navManagerBtn" data-page="manager">⚙ Director | ዳይሬክተር</button>
 </nav>
 
-<section id="home" class="panel">
+<section id="home" class="panel hidden">
 <h2>Guder Bingo | ጉደር ቢንጎ</h2>
 <button type="button" id="homeDepositBtn" class="full">Deposit | ገንዘብ አስገባ</button>
 </section>
@@ -293,7 +292,20 @@ var pendingWinnerSound=null,dismissedWinnerRoom=null;
 var cartelaSubmitting=false,receiptSubmitting=false,walletRefreshBusy=false,gameRefreshBusy=false;
 var selectionTickTimer=null,serverDeadlineMs=0,serverRemainingSec=SELECTION_WINDOW_SEC;
 var selectedCartelaNo=0,optimisticCartela=null,eventsBound=false;
+var lastSyncError='';
 
+function reportSyncError(label,err){
+var msg=label+': '+((err&&err.message)||'Network error');
+if(msg===lastSyncError)return;
+lastSyncError=msg;
+showBanner(msg,true);
+if($('gameStatus'))$('gameStatus').textContent=msg;
+}
+function clearSyncError(){
+if(!lastSyncError)return;
+lastSyncError='';
+var b=$('globalNotice');if(b)b.classList.add('hidden');
+}
 function normalizePinValue(v){return String(v==null?'':v).replace(/[\s\u200B-\u200D\uFEFF]/g,'');}
 function normalizePhoneValue(v){
 var raw=String(v==null?'':v).trim();
@@ -334,7 +346,7 @@ if(!r.ok||d.success===false){var err=new Error(d.error_am||d.error||d.message||(
 return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
-function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];});}
+function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active-tab',b.getAttribute('data-page')===name);});}
 function buildFallbackCardMatrix(num){
@@ -507,14 +519,15 @@ finally{receiptSubmitting=false;if(btn)btn.disabled=false;}
 }
 async function refreshWallet(){
 if(walletRefreshBusy)return;walletRefreshBusy=true;
-try{var d=await api(withUid('/api/wallet'));if(d&&d.balance!=null){walletBalance=Number(d.balance)||0;$('balance').textContent=money(walletBalance)+' ETB';if($('walletDetails'))$('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money(walletBalance)+' ETB';if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+' ETB';updateLowBalanceDisplay();}}
-catch(e){}finally{walletRefreshBusy=false;}
+try{var d=await api(withUid('/api/wallet'));if(d&&d.balance!=null){walletBalance=Number(d.balance)||0;$('balance').textContent=money(walletBalance)+' ETB';if($('walletDetails'))$('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money(walletBalance)+' ETB';if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+' ETB';updateLowBalanceDisplay();}clearSyncError();}
+catch(e){reportSyncError('Wallet sync failed',e);}finally{walletRefreshBusy=false;}
 }
 async function refreshGame(){
 if(gameRefreshBusy)return;gameRefreshBusy=true;
 try{
 var d=await api(withUid('/api/game/state'));
 if(d&&d.room){
+clearSyncError();
 game=d;var status=d.room.status||'OPEN';
 document.body.classList.toggle('phase-open',status==='OPEN'||status==='REGISTRATION');
 document.body.classList.toggle('phase-running',status==='PLAYING'||status==='PREPARATION');
@@ -529,12 +542,12 @@ if(d.winner)showWinnerOverlay(d.winner);
 var winners=d.recent_winners||[];
 if($('recentWinners'))$('recentWinners').innerHTML=winners.length?winners.map(function(w){return '<div>#'+safe(w.cartela_no)+' '+safe(w.winner_name||'Player')+' ('+safe(w.winning_pattern||'BINGO')+')</div>';}).join(''):'No winners yet. | አሸናፊ የለም።';
 }
-}catch(e){}finally{gameRefreshBusy=false;}
+}catch(e){reportSyncError('Game sync failed',e);}finally{gameRefreshBusy=false;}
 }
 async function refreshHistory(){
 var box=$('historyList');if(!box)return;
 try{var d=await api('/api/history');var rows=(d&&d.results)||[];box.innerHTML=rows.length?rows.map(function(r){return '<div class="list-item">Room #'+safe(r.room_id)+' • '+safe(r.winner_name||'Player')+' • Cartela '+safe(r.cartela_no)+' • '+safe(r.winning_pattern)+'</div>';}).join(''):'No completed games yet.';}
-catch(e){box.textContent='Could not load history.';}
+catch(e){box.textContent='Could not load history: '+((e&&e.message)||'Network error');}
 }
 async function unlockManagerPanel(){
 var msg=$('managerMessage'),input=$('managerPin'),candidate=normalizePinValue(input&&input.value);
@@ -580,6 +593,7 @@ if(id==='refreshWalletBtn'){refreshWallet();return true;}
 if(id==='walletDepositBtn'||id==='lowBalanceDepositBtn'||id==='homeDepositBtn'){showPage('deposit');return true;}
 if(id==='testSoundButton'){testAmharicSound();return true;}
 if(id==='startPlayButton'){unlockAudio();startSelectionWindow(SELECTION_WINDOW_SEC);refreshGame();return true;}
+if(id==='claimButton'){claimBingo();return true;}
 if(id==='closeWinnerBtn'){dismissedWinnerRoom=lastWinnerRoom;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');return true;}
 if(id==='managerLoginBtn'){unlockManagerPanel();return true;}
 if(id==='managerRefreshBtn'){loadManager(false);return true;}
