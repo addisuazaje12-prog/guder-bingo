@@ -152,7 +152,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <div id="gameStatus" class="status">Ready</div>
 <div class="row">
 <div class="metric">PHASE | ደረጃ<b id="phase">--</b></div>
-<div class="metric">TIME | ጊዜ<b id="timeLeft">--</b></div>
+<div class="metric">TIME | ጊዜ<b id="timeLeft">30s</b></div>
 <div class="metric">ROOM | ዙር<b id="roomId">--</b></div>
 </div>
 <h3 class="selection-heading">ካርቴላ ይምረጡ (1–800) • <span id="selectionClock">30s</span> • <span id="selectionBalance">0.00 ETB</span></h3>
@@ -197,7 +197,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <textarea id="receiptText" rows="3" placeholder="Paste your complete Telebirr receipt message..."></textarea>
 <button type="button" id="submitReceiptBtn" class="full">⚡ Submit Receipt & Pick Cartela (30s) | ደረሰኝ አስገባና ካርቴላ ምረጥ</button>
 <div id="receiptStatus" class="status hidden"></div>
-<p>1. Transfer using TeleBirr. 2. Copy the complete receipt text from your TeleBirr message. 3. Submit above for verification or open the Guder Bingo bot.</p>
+<p>1. Transfer using TeleBirr. 2. Copy the complete receipt text from your Telebirr message. 3. Submit above for verification or open the Guder Bingo bot.</p>
 <p>1. በቴሌብር ያስተላልፉ። 2. ሙሉ የደረሰኝ ጽሑፉን ይቅዱ። 3. ከላይ ያስገቡ ወይም ቦቱን ከፍተው /start ይላኩ።</p>
 <button type="button" id="openBotDepositBtn" class="secondary full">Open Telegram Bot | ቴሌግራም ቦትን ክፈት</button>
 </section>
@@ -280,7 +280,7 @@ var API=isSameOriginBackend?'':RENDER_API;
 var AUDIO_BASE=API+'/bingo_amharic_audio/';
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
-var MIN_STAKE=10,DERASH_RATE=.5,WINNER_DISPLAY_MS=5000;
+var MIN_STAKE=10,DERASH_RATE=.5,WINNER_DISPLAY_MS=5000,SELECTION_WINDOW_SEC=30;
 var PHONE_STORAGE_KEY='guder_bingo_phones_v1';
 var CORNER_CELLS=[[0,0],[0,4],[4,0],[4,4]];
 
@@ -291,10 +291,10 @@ var manualMarks=new Set(),manualMarksRoom=null,manualMarksCartela=null;
 var winnerHideTimer=null,winnerCountdownTimer=null,lastWinnerRoom=null;
 var pendingWinnerSound=null,dismissedWinnerRoom=null;
 var cartelaSubmitting=false,receiptSubmitting=false,walletRefreshBusy=false,gameRefreshBusy=false;
-var selectionTickTimer=null,serverDeadlineMs=0,serverRemainingSec=30;
+var selectionTickTimer=null,serverDeadlineMs=0,serverRemainingSec=SELECTION_WINDOW_SEC;
 var selectedCartelaNo=0,optimisticCartela=null,eventsBound=false;
 
-function normalizePinValue(v){return String(v==null?'':v).trim();}
+function normalizePinValue(v){return String(v==null?'':v).replace(/[\s\u200B-\u200D\uFEFF]/g,'');}
 function normalizePhoneValue(v){
 var raw=String(v==null?'':v).trim();
 var digits=raw.replace(/\D/g,'');
@@ -321,7 +321,11 @@ function headers(extra){
 var h=Object.assign({'Content-Type':'application/json'},extra||{});
 if(tg&&tg.initData)h['X-Telegram-Init-Data']=tg.initData;
 var uid=getActiveUid();if(uid!=='self')h['X-Telegram-User-Id']=uid;
-if(managerPin)h['X-Manager-PIN']=managerPin;
+if(managerPin){
+h['X-Manager-PIN']=managerPin;
+h['X-Manager-Pin']=managerPin;
+h['Authorization']='Bearer '+managerPin;
+}
 return h;
 }
 async function api(path,opts){
@@ -330,11 +334,15 @@ var r=await fetch(API+path,Object.assign({},options,{headers:headers(options.hea
 var raw=await r.text();
 if(/^\s*</.test(raw))throw new Error('Server returned HTML instead of JSON.');
 var d={};try{d=raw?JSON.parse(raw):{};}catch(e){throw new Error('Server error (HTTP '+r.status+')');}
-if(!r.ok||d.success===false)throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
+if(!r.ok||d.success===false){
+var err=new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
+err.status=r.status;
+throw err;
+}
 return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
-function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];});}
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active-tab',b.getAttribute('data-page')===name);});}
 function buildFallbackCardMatrix(num){
@@ -349,21 +357,47 @@ return matrix;
 }
 function getActiveCard(){return (game&&game.cartela&&game.cartela.cartela_no)?game.cartela:(optimisticCartela&&optimisticCartela.cartela_no?optimisticCartela:null);}
 function enterPlayingCartelaView(){document.body.classList.add('cartela-locked');showPage('play');var c=$('myCard');if(c){c.classList.add('active-play-focus');c.scrollIntoView({behavior:'smooth',block:'nearest'});}}
-function syncSelectionCountdown(room,remServer){
-var status=(room&&room.status)||'OPEN',isOpen=(status==='OPEN'||status==='REGISTRATION'),endSec=room&&(room.selection_ends_at||room.ends_at);
-if(endSec){serverDeadlineMs=Number(endSec)*1000;serverRemainingSec=Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000));}
-else if(remServer!=null&&Number.isFinite(Number(remServer))){serverRemainingSec=Math.max(0,Math.ceil(Number(remServer)));serverDeadlineMs=Date.now()+serverRemainingSec*1000;}
-else if(isOpen&&!serverDeadlineMs){serverRemainingSec=30;serverDeadlineMs=Date.now()+30000;}
-if(!isOpen){serverDeadlineMs=0;serverRemainingSec=0;}
+function startSelectionWindow(seconds){
+var sec=Number(seconds)>0?Number(seconds):SELECTION_WINDOW_SEC;
+serverRemainingSec=sec;
+serverDeadlineMs=Date.now()+sec*1000;
+document.body.classList.remove('cartela-locked');
 updateCountdownLabels();
 }
-function startSelectionWindow(seconds){serverRemainingSec=Number(seconds)>0?Number(seconds):30;serverDeadlineMs=Date.now()+serverRemainingSec*1000;document.body.classList.remove('cartela-locked');updateCountdownLabels();}
-function updateCountdownLabels(){var rem=serverDeadlineMs>0?Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000)):serverRemainingSec;if($('timeLeft'))$('timeLeft').textContent=serverDeadlineMs>0?(rem+'s'):'--';if($('selectionClock'))$('selectionClock').textContent=(rem>0?rem:30)+'s';}
+function syncSelectionCountdown(room,remServer){
+var status=(room&&room.status)||'OPEN';
+var isOpen=(status==='OPEN'||status==='REGISTRATION');
+var endSec=room&&(room.selection_ends_at||room.ends_at);
+if(endSec&&Number(endSec)>0){
+var parsed=Number(endSec);
+serverDeadlineMs=parsed>1e12?parsed:parsed*1000;
+serverRemainingSec=Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000));
+}else if(remServer!=null&&Number.isFinite(Number(remServer))&&Number(remServer)>0){
+serverRemainingSec=Math.ceil(Number(remServer));
+serverDeadlineMs=Date.now()+serverRemainingSec*1000;
+}else if(isOpen&&(!serverDeadlineMs||serverDeadlineMs<=Date.now())){
+startSelectionWindow(SELECTION_WINDOW_SEC);
+return;
+}else if(!isOpen){
+serverDeadlineMs=0;
+serverRemainingSec=0;
+}
+updateCountdownLabels();
+}
+function updateCountdownLabels(){
+var rem=serverDeadlineMs>0?Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000)):serverRemainingSec;
+if(serverDeadlineMs>0&&rem===0){serverDeadlineMs=0;serverRemainingSec=0;}
+if($('timeLeft'))$('timeLeft').textContent=rem>0?(rem+'s'):'0s';
+if($('selectionClock'))$('selectionClock').textContent=rem+'s';
+}
 function ensureCountdownTicker(){
+if(!serverDeadlineMs)startSelectionWindow(SELECTION_WINDOW_SEC);
 if(selectionTickTimer)return;
 selectionTickTimer=setInterval(function(){
-var status=(game&&game.room&&game.room.status)||'OPEN';
-if(status==='OPEN'||status==='REGISTRATION'){if(!serverDeadlineMs)serverDeadlineMs=Date.now()+30000;updateCountdownLabels();if(Date.now()>=serverDeadlineMs&&(getActiveCard()||selectedCartelaNo))enterPlayingCartelaView();}
+if(serverDeadlineMs>0){
+updateCountdownLabels();
+if(Date.now()>=serverDeadlineMs&&(getActiveCard()||selectedCartelaNo))enterPlayingCartelaView();
+}
 },500);
 }
 function showPage(name){
@@ -372,7 +406,7 @@ if(pages.indexOf(name)===-1)return;
 if($('welcomePanel'))$('welcomePanel').classList.toggle('hidden',name!=='home');
 pages.forEach(function(p){if($(p))$(p).classList.toggle('hidden',p!==name);});
 setActiveNavTab(name);
-if(name==='play'){unlockAudio();refreshWallet();refreshGame();}
+if(name==='play'){unlockAudio();ensureCountdownTicker();refreshWallet();refreshGame();}
 if(name==='wallet')refreshWallet();
 if(name==='history')refreshHistory();
 if(name==='manager'){
@@ -494,7 +528,7 @@ if(d.balance!=null)walletBalance=Number(d.balance);
 $('balance').textContent=money(walletBalance)+' ETB';
 if($('walletDetails'))$('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money(walletBalance)+' ETB';
 if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+' ETB';
-selectedCartelaNo=0;optimisticCartela=null;startSelectionWindow(d.selection_seconds||30);updateLowBalanceDisplay();renderCartelas();showPage('play');notify('Receipt accepted. Pick your cartela within 30 seconds.');
+selectedCartelaNo=0;optimisticCartela=null;startSelectionWindow(d.selection_seconds||SELECTION_WINDOW_SEC);updateLowBalanceDisplay();renderCartelas();showPage('play');notify('Receipt accepted. Pick your cartela within 30 seconds.');
 }catch(err){var msg=(err&&err.message)||'Receipt verification failed.';if(st){st.textContent=msg;st.classList.remove('hidden','good');st.classList.add('bad');}notify(msg);}
 finally{receiptSubmitting=false;if(btn)btn.disabled=false;}
 }
@@ -539,7 +573,9 @@ async function loadManager(fromLogin){
 var msg=$('managerMessage');
 if(!managerPin){if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');return;}
 try{
-var d=await api('/api/manager/overview');if(msg)msg.classList.add('hidden');
+var q='/api/manager/overview?pin='+encodeURIComponent(managerPin);
+var d=await api(q);
+if(msg)msg.classList.add('hidden');
 if($('managerLogin'))$('managerLogin').classList.add('hidden');
 if($('managerData'))$('managerData').classList.remove('hidden');
 if($('mPlayers'))$('mPlayers').textContent=d.players_count||0;if($('mDeposits'))$('mDeposits').textContent=d.deposits_count||0;if($('mWinners'))$('mWinners').textContent=d.winners_count||0;
@@ -549,31 +585,61 @@ var pRows=(d.players||[]).map(function(p){return '<tr><td>'+safe(p.name)+'</td><
 if($('mPlayersTable'))$('mPlayersTable').innerHTML=pRows.length?pRows.join(''):'<tr><td colspan="4">No players yet.</td></tr>';
 var wRows=(d.winners||[]).map(function(w){return '<tr><td>'+safe(w.winner_name)+'</td><td>#'+safe(w.cartela_no)+'</td><td>'+money(w.prize_amount)+' ETB</td><td>'+safe(w.phone||'-')+'</td><td>'+safe(w.created_at||'')+'</td></tr>';});
 if($('mWinnersTable'))$('mWinnersTable').innerHTML=wRows.length?wRows.join(''):'<tr><td colspan="5">No winners yet.</td></tr>';
-}catch(err){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');if(msg){msg.textContent=(fromLogin?'PIN rejected: ':'')+(err.message||'Could not load manager data.');msg.classList.remove('hidden','good');msg.classList.add('bad');}}
+}catch(err){
+var isAuthReject=err&&(err.status===401||err.status===403||/invalid\s*pin|unauthorized|forbidden/i.test(err.message||''));
+if(isAuthReject)managerPin='';
+if($('managerData'))$('managerData').classList.add('hidden');
+if($('managerLogin'))$('managerLogin').classList.remove('hidden');
+if(msg){msg.textContent=(fromLogin?'PIN check failed: ':'')+(err.message||'Could not load manager data.');msg.classList.remove('hidden','good');msg.classList.add('bad');}
+}
+}
+function handleButtonAction(btn){
+if(!btn)return false;
+var id=btn.id||'';
+var page=btn.getAttribute('data-page');
+var action=btn.getAttribute('data-action');
+if(action==='invite'){notify('Share https://t.me/guderbingo_bot?start=ref_'+getActiveUid());return true;}
+if(page){showPage(page);return true;}
+if(id==='welcomeStartBtn'){unlockAudio();showPage('play');return true;}
+if(id==='copyTelebirrBtn'){copyText(TELEBIRR_NUMBER);return true;}
+if(id==='submitReceiptBtn'){submitTelebirrReceipt();return true;}
+if(id==='openBotDepositBtn'){if(tg&&tg.openTelegramLink)tg.openTelegramLink(BOT);else window.open(BOT,'_blank');return true;}
+if(id==='refreshWalletBtn'){refreshWallet();return true;}
+if(id==='walletDepositBtn'||id==='lowBalanceDepositBtn'||id==='homeDepositBtn'){showPage('deposit');return true;}
+if(id==='testSoundButton'){testAmharicSound();return true;}
+if(id==='startPlayButton'){unlockAudio();startSelectionWindow(SELECTION_WINDOW_SEC);refreshGame();return true;}
+if(id==='closeWinnerBtn'){dismissedWinnerRoom=lastWinnerRoom;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');return true;}
+if(id==='managerLoginBtn'){unlockManagerPanel();return true;}
+if(id==='managerRefreshBtn'){loadManager(false);return true;}
+if(id==='managerLogoutBtn'){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');return true;}
+if(id==='savePhoneBtn'){
+var p=normalizePhoneValue($('playerPhone')&&$('playerPhone').value);
+if(!p){notify('Enter a valid phone number.');return true;}
+savePhoneToRegistry(getActiveUid(),p,getActivePlayerName());
+api(withUid('/api/profile/phone'),{method:'POST',body:JSON.stringify({phone:p,phone_number:p})}).catch(function(){});
+notify('Phone number saved.');
+return true;
+}
+return false;
 }
 function bindEvents(){
 if(eventsBound)return;eventsBound=true;
-var map={
-welcomeStartBtn:function(){unlockAudio();showPage('play');},
-copyTelebirrBtn:function(){copyText(TELEBIRR_NUMBER);},
-submitReceiptBtn:submitTelebirrReceipt,
-openBotDepositBtn:function(){if(tg&&tg.openTelegramLink)tg.openTelegramLink(BOT);else window.open(BOT,'_blank');},
-refreshWalletBtn:refreshWallet,
-walletDepositBtn:function(){showPage('deposit');},
-lowBalanceDepositBtn:function(){showPage('deposit');},
-testSoundButton:testAmharicSound,
-startPlayButton:function(){unlockAudio();refreshGame();},
-closeWinnerBtn:function(){dismissedWinnerRoom=lastWinnerRoom;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');},
-managerLoginBtn:unlockManagerPanel,
-managerRefreshBtn:function(){loadManager(false);},
-managerLogoutBtn:function(){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');},
-savePhoneBtn:function(){var p=normalizePhoneValue($('playerPhone')&&$('playerPhone').value);if(!p){notify('Enter a valid phone number.');return;}savePhoneToRegistry(getActiveUid(),p,getActivePlayerName());api(withUid('/api/profile/phone'),{method:'POST',body:JSON.stringify({phone:p,phone_number:p})}).catch(function(){});notify('Phone number saved.');}
-};
-Object.keys(map).forEach(function(id){var el=$(id);if(el)el.addEventListener('click',map[id]);});
-if($('cartelas'))$('cartelas').addEventListener('click',function(e){var btn=e.target.closest('[data-cartela]');if(btn){unlockAudio();selectCartela(Number(btn.getAttribute('data-cartela')));}});
-if($('myCard'))$('myCard').addEventListener('click',function(e){var cell=e.target.closest('.card-cell');if(!cell||cell.classList.contains('free'))return;var k=cell.getAttribute('data-r')+','+cell.getAttribute('data-c');if(manualMarks.has(k))manualMarks.delete(k);else manualMarks.add(k);renderMyCard();});
-if($('claimButton'))$('claimButton').addEventListener('click',claimBingo);
-document.querySelectorAll('.nav button').forEach(function(btn){btn.addEventListener('click',function(){if(btn.getAttribute('data-action')==='invite'){notify('Share https://t.me/guderbingo_bot?start=ref_'+getActiveUid());return;}var page=btn.getAttribute('data-page');if(page)showPage(page);});});
+document.addEventListener('click',function(e){
+var btn=e.target&&e.target.closest?e.target.closest('button'):null;
+if(btn&&!btn.disabled){
+if(btn.closest('#cartelas')){unlockAudio();selectCartela(Number(btn.getAttribute('data-cartela')));return;}
+handleButtonAction(btn);
+return;
+}
+var cell=e.target&&e.target.closest?e.target.closest('#myCard .card-cell'):null;
+if(cell&&!cell.classList.contains('free')){
+var k=cell.getAttribute('data-r')+','+cell.getAttribute('data-c');
+if(manualMarks.has(k))manualMarks.delete(k);else manualMarks.add(k);
+renderMyCard();
+}
+},true);
+var pinInput=$('managerPin');
+if(pinInput)pinInput.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();unlockManagerPanel();}});
 }
 function boot(){
 try{
