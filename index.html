@@ -6,12 +6,8 @@
 <meta name="theme-color" content="#101426">
 <title>Guder Bingo | ጉደር ቢንጎ</title>
 <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
-
 <style>
-:root{
---bg:#101426;--panel:#1b2340;--panel2:#252f50;--gold:#f5bd42;
---green:#16b86a;--red:#e64b4b;--text:#f7f8fc;--muted:#b5bfd2;--line:#394766
-}
+:root{--bg:#101426;--panel:#1b2340;--panel2:#252f50;--gold:#f5bd42;--green:#16b86a;--red:#e64b4b;--text:#f7f8fc;--muted:#b5bfd2;--line:#394766}
 *{box-sizing:border-box}
 html{min-height:100%;scroll-behavior:smooth}
 body{margin:0;padding:10px 10px calc(100px + env(safe-area-inset-bottom));background:#a17db4;color:white;font-family:Arial,Helvetica,sans-serif;min-height:100vh}
@@ -118,7 +114,6 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 }
 </style>
 </head>
-
 <body>
 <div class="wrap">
 <header class="top">
@@ -126,7 +121,6 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <div class="sub">ጉደር ቢንጎ</div>
 <div class="sub" id="playerName">Loading UI…</div>
 </header>
-
 <div id="globalNotice" class="status hidden"></div>
 
 <section class="welcome" id="welcomePanel">
@@ -140,7 +134,6 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 </section>
 
 <div class="balance">WALLET BALANCE | የኪስ ቦርሳ ሂሳብ<strong id="balance">0.00 ETB</strong></div>
-
 <nav class="nav" id="bottomNav">
 <button type="button" id="navGameBtn" data-page="play">🎮 Game | ጨዋታ</button>
 <button type="button" id="navHistoryBtn" data-page="history">🏆 History | ታሪክ</button>
@@ -278,7 +271,6 @@ var b=$('globalNotice');if(!b)return;
 b.textContent=msg;b.classList.remove('hidden','good','bad');
 b.classList.add(isBad?'bad':'good');
 }
-
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 
@@ -385,15 +377,10 @@ return d;
 function money(n){return (Number(n)||0).toFixed(2);}
 function compactNum(n){var v=Number(n);return Number.isFinite(v)?(Number.isInteger(v)?String(v):v.toFixed(2)):'0';}
 
+/* FIXED: the previous quote in this function broke the entire JavaScript file. */
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {
-'&':'&',
-'<':'<',
-'>':'>',
-'"':'"',
-"'":'''
-}[c];
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
 });
 }
 
@@ -650,22 +637,11 @@ try{
 var r=await fetch(API+withUid('/api/deposit/receipt'),{
 method:'POST',
 headers:headers(),
-body:JSON.stringify({
-uid:uid,
-telegram_id:uid,
-player_name:pName,
-phone:phone,
-phone_number:phone,
-receipt_text:raw,
-receipt:raw,
-paid_at:paidAt,
-inline_entry:true
-})
+body:JSON.stringify({uid:uid,telegram_id:uid,player_name:pName,phone:phone,phone_number:phone,receipt_text:raw,receipt:raw,paid_at:paidAt,inline_entry:true})
 });
 var rawResp=await r.text();
 if(/^\s*</.test(rawResp))throw new Error('Server returned HTML instead of JSON.');
 var d={};try{d=rawResp?JSON.parse(rawResp):{};}catch(e){throw new Error('Server error (HTTP '+r.status+')');}
-
 if(d&&d.routed_to_wallet){
 if(d.balance!=null)walletBalance=Number(d.balance);
 $('balance').textContent=money(walletBalance)+' ETB';
@@ -673,23 +649,14 @@ $('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money
 $('selectionBalance').textContent=money(walletBalance)+' ETB';
 updateLowBalanceDisplay();
 var delayedMsg='Delayed receipt: not accepted for inline entry. Stored in your wallet ('+money(walletBalance)+' ETB). | የዘገየ ደረሰኝ በዋሌት ተቀምጧል።';
-if(st){
-st.textContent=delayedMsg;
-st.classList.remove('hidden','good');st.classList.add('bad');
-}
+if(st){st.textContent=delayedMsg;st.classList.remove('hidden','good');st.classList.add('bad');}
 notify(delayedMsg);
 return;
 }
-
-if(!r.ok||d.success===false){
-throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
-}
-if(d.balance==null&&d.credited_amount==null&&d.amount==null){
-throw new Error('Server did not confirm the credited amount. Please refresh your wallet or contact the manager.');
-}
+if(!r.ok||d.success===false)throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
+if(d.balance==null&&d.credited_amount==null&&d.amount==null)throw new Error('Server did not confirm the credited amount. Please refresh your wallet or contact the manager.');
 var credited=Number(d.credited_amount!=null?d.credited_amount:d.amount);
-if(d.balance!=null)walletBalance=Number(d.balance);
-else walletBalance+=credited;
+if(d.balance!=null)walletBalance=Number(d.balance);else walletBalance+=credited;
 if(!Number.isFinite(walletBalance))throw new Error('Invalid wallet balance returned by server.');
 if(st){
 st.textContent='Fresh receipt accepted. Wallet balance: '+money(walletBalance)+' ETB. Select your cartela within 30 seconds! | ደረሰኙ ተቀባይነት አግኝቷል።';
@@ -706,10 +673,7 @@ showPage('play');
 notify('Receipt accepted. Pick your cartela within 30 seconds. | ደረሰኙ ተቀባይነት አግኝቷል።');
 }catch(err){
 var errMsg=(err&&err.message)||'Receipt verification failed.';
-if(st){
-st.textContent=errMsg;
-st.classList.remove('hidden','good');st.classList.add('bad');
-}
+if(st){st.textContent=errMsg;st.classList.remove('hidden','good');st.classList.add('bad');}
 notify(errMsg);
 }finally{
 receiptSubmitting=false;
@@ -815,10 +779,7 @@ if(page)showPage(page);
 bindEvents();
 setActiveNavTab('play');
 showPage('play');
-pollTimer=setInterval(function(){
-refreshGame();
-refreshWallet();
-},4000);
+pollTimer=setInterval(function(){refreshGame();refreshWallet();},4000);
 })();
 </script>
 </body>
