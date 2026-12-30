@@ -335,14 +335,14 @@ if(!r.ok||d.success===false)throw new Error(d.error_am||d.error||d.message||('HT
 return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
-function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];});}
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active-tab',b.getAttribute('data-page')===name);});}
 function buildFallbackCardMatrix(num){
 var seed=Number(num)||1,ranges=[[1,15],[16,30],[31,45],[46,60],[61,75]];
 var cols=ranges.map(function(range,ci){
 var min=range[0],max=range[1],span=max-min+1,used=new Set(),col=[];
-for(var ri=0;ri<5;ri++){var val=min+((seed*(ci+3)*(ri+5)+ri*11+ci*7)%span);while(used.has(val))val=min+((val-min+1)%span);used.add(val);col.push(val);}
+for(var ri=0;ri<5;ri++){var val=min+((seed*(ci+3)*(ri+5)+ri*11+ci*7)%span);while(used.has(val))val=min+((val-min+1)%span);used.add(val);}
 return col;
 });
 var matrix=[];for(var r=0;r<5;r++){var row=[];for(var c=0;c<5;c++)row.push(r===2&&c===2?'FREE':cols[c][r]);matrix.push(row);}
@@ -376,7 +376,10 @@ setActiveNavTab(name);
 if(name==='play'){unlockAudio();refreshWallet();refreshGame();}
 if(name==='wallet')refreshWallet();
 if(name==='history')refreshHistory();
-if(name==='manager'&&managerPin)loadManager();
+if(name==='manager'){
+if(managerPin){loadManager(false);}
+else{if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');}
+}
 }
 function speakAmharicFallback(text){try{if(!('speechSynthesis'in window))return;window.speechSynthesis.cancel();var u=new SpeechSynthesisUtterance(text);u.lang='am-ET';window.speechSynthesis.speak(u);}catch(e){}}
 function stopActiveAudio(){if(activeAudio){try{activeAudio.pause();activeAudio.currentTime=0;}catch(e){}activeAudio=null;}}
@@ -527,10 +530,19 @@ var box=$('historyList');if(!box)return;
 try{var d=await api('/api/history');var rows=(d&&d.results)||[];box.innerHTML=rows.length?rows.map(function(r){return '<div class="list-item">Room #'+safe(r.room_id)+' • '+safe(r.winner_name||'Player')+' • Cartela '+safe(r.cartela_no)+' • '+safe(r.winning_pattern)+'</div>';}).join(''):'No completed games yet.';}
 catch(e){box.textContent='Could not load history.';}
 }
-async function loadManager(){
+async function unlockManagerPanel(){
+var msg=$('managerMessage'),input=$('managerPin'),candidate=normalizePinValue(input&&input.value);
+if(!candidate){if(msg){msg.textContent='Enter your manager PIN first. | የአስተዳዳሪ ፒን ያስገቡ።';msg.classList.remove('hidden','good');msg.classList.add('bad');}return;}
+managerPin=candidate;
+await loadManager(true);
+}
+async function loadManager(fromLogin){
 var msg=$('managerMessage');
+if(!managerPin){if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');return;}
 try{
 var d=await api('/api/manager/overview');if(msg)msg.classList.add('hidden');
+if($('managerLogin'))$('managerLogin').classList.add('hidden');
+if($('managerData'))$('managerData').classList.remove('hidden');
 if($('mPlayers'))$('mPlayers').textContent=d.players_count||0;if($('mDeposits'))$('mDeposits').textContent=d.deposits_count||0;if($('mWinners'))$('mWinners').textContent=d.winners_count||0;
 if($('mTotalDeposits'))$('mTotalDeposits').textContent=money(d.total_deposits||0)+' ETB';if($('mTotalBalance'))$('mTotalBalance').textContent=money(d.total_balance||0)+' ETB';
 if($('mRoom')&&d.room)$('mRoom').textContent='Room #'+safe(d.room.room_id)+' • Status: '+safe(d.room.status)+' • Derash: '+money(d.room.prize_amount||0)+' ETB';
@@ -538,7 +550,7 @@ var pRows=(d.players||[]).map(function(p){return '<tr><td>'+safe(p.name)+'</td><
 if($('mPlayersTable'))$('mPlayersTable').innerHTML=pRows.length?pRows.join(''):'<tr><td colspan="4">No players yet.</td></tr>';
 var wRows=(d.winners||[]).map(function(w){return '<tr><td>'+safe(w.winner_name)+'</td><td>#'+safe(w.cartela_no)+'</td><td>'+money(w.prize_amount)+' ETB</td><td>'+safe(w.phone||'-')+'</td><td>'+safe(w.created_at||'')+'</td></tr>';});
 if($('mWinnersTable'))$('mWinnersTable').innerHTML=wRows.length?wRows.join(''):'<tr><td colspan="5">No winners yet.</td></tr>';
-}catch(err){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');if(msg){msg.textContent=err.message||'Could not load manager data.';msg.classList.remove('hidden','good');msg.classList.add('bad');}}
+}catch(err){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');if(msg){msg.textContent=(fromLogin?'PIN rejected: ':'')+(err.message||'Could not load manager data.');msg.classList.remove('hidden','good');msg.classList.add('bad');}}
 }
 function bindEvents(){
 if(eventsBound)return;eventsBound=true;
@@ -553,8 +565,8 @@ lowBalanceDepositBtn:function(){showPage('deposit');},
 testSoundButton:testAmharicSound,
 startPlayButton:function(){unlockAudio();refreshGame();},
 closeWinnerBtn:function(){dismissedWinnerRoom=lastWinnerRoom;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');},
-managerLoginBtn:function(){managerPin=normalizePinValue($('managerPin')&&$('managerPin').value);if($('managerLogin'))$('managerLogin').classList.add('hidden');if($('managerData'))$('managerData').classList.remove('hidden');loadManager();},
-managerRefreshBtn:loadManager,
+managerLoginBtn:unlockManagerPanel,
+managerRefreshBtn:function(){loadManager(false);},
 managerLogoutBtn:function(){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');},
 savePhoneBtn:function(){var p=normalizePhoneValue($('playerPhone')&&$('playerPhone').value);if(!p){notify('Enter a valid phone number.');return;}savePhoneToRegistry(getActiveUid(),p,getActivePlayerName());api(withUid('/api/profile/phone'),{method:'POST',body:JSON.stringify({phone:p,phone_number:p})}).catch(function(){});notify('Phone number saved.');}
 };
