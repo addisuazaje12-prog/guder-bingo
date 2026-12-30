@@ -273,11 +273,10 @@ b.classList.add(isBad?'bad':'good');
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 
-var RAILWAY_API='https://web-production-65e06d25.up.railway.app';
 var RENDER_API='https://guder-bingo-server.onrender.com';
 var hostName=(window.location&&window.location.hostname)||'';
 var isSameOriginBackend=/railway\.app|onrender\.com|localhost|127\.0\.0\.1/.test(hostName);
-var API=isSameOriginBackend?'':(hostName.indexOf('guder-bingo')!==-1?RENDER_API:RAILWAY_API);
+var API=isSameOriginBackend?'':RENDER_API;
 var AUDIO_BASE=API+'/bingo_amharic_audio/';
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
@@ -342,7 +341,7 @@ function buildFallbackCardMatrix(num){
 var seed=Number(num)||1,ranges=[[1,15],[16,30],[31,45],[46,60],[61,75]];
 var cols=ranges.map(function(range,ci){
 var min=range[0],max=range[1],span=max-min+1,used=new Set(),col=[];
-for(var ri=0;ri<5;ri++){var val=min+((seed*(ci+3)*(ri+5)+ri*11+ci*7)%span);while(used.has(val))val=min+((val-min+1)%span);used.add(val);}
+for(var ri=0;ri<5;ri++){var val=min+((seed*(ci+3)*(ri+5)+ri*11+ci*7)%span);while(used.has(val))val=min+((val-min+1)%span);used.add(val);col.push(val);}
 return col;
 });
 var matrix=[];for(var r=0;r<5;r++){var row=[];for(var c=0;c<5;c++)row.push(r===2&&c===2?'FREE':cols[c][r]);matrix.push(row);}
