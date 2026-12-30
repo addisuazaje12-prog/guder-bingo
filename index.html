@@ -273,10 +273,18 @@ var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 
 var RENDER_API='https://guder-bingo-server.onrender.com';
+function resolveApiBase(){
+try{
+var q=new URLSearchParams(window.location.search||'');
+var override=(q.get('api')||'').trim();
+if(/^https?:\/\//i.test(override))return override.replace(/\/+$/,'');
+}catch(e){}
 var hostName=(window.location&&window.location.hostname)||'';
-var isSameOriginBackend=/railway\.app|onrender\.com|localhost|127\.0\.0\.1/.test(hostName);
-var API=isSameOriginBackend?'':RENDER_API;
-var AUDIO_BASE=API+'/bingo_amharic_audio/';
+if(/onrender\.com|localhost|127\.0\.0\.1/.test(hostName))return '';
+return RENDER_API;
+}
+var API=resolveApiBase();
+var AUDIO_BASE=(API||RENDER_API)+'/bingo_amharic_audio/';
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
 var MIN_STAKE=10,DERASH_RATE=.5,WINNER_DISPLAY_MS=5000,SELECTION_WINDOW_SEC=30;
@@ -346,7 +354,7 @@ if(!r.ok||d.success===false){var err=new Error(d.error_am||d.error||d.message||(
 return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
-function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function safe(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];});}
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
 function setActiveNavTab(name){document.querySelectorAll('.nav button').forEach(function(b){b.classList.toggle('active-tab',b.getAttribute('data-page')===name);});}
 function buildFallbackCardMatrix(num){
