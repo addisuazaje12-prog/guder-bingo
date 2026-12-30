@@ -123,7 +123,7 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 </header>
 <div id="globalNotice" class="status hidden"></div>
 
-<section class="welcome" id="welcomePanel">
+<section class="welcome hidden" id="welcomePanel">
 <h2>Guder Bingo | ጉደር ቢንጎ</h2>
 <p class="welcome-greeting">እንኳን ወደ ጉደር ቢንጎ በሰላም መጡ!</p>
 <div class="welcome-am">
@@ -147,11 +147,11 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 <button type="button" id="homeDepositBtn" class="full">Deposit | ገንዘብ አስገባ</button>
 </section>
 
-<section id="play" class="panel hidden">
+<section id="play" class="panel">
 <h2>🎮 LIVE GAME | ቀጥታ ጨዋታ</h2>
 <div id="gameStatus" class="status">Ready</div>
 <div class="row">
-<div class="metric">PHASE | ደረጃ<b id="phase">--</b></div>
+<div class="metric">PHASE | ደረጃ<b id="phase">OPEN</b></div>
 <div class="metric">TIME | ጊዜ<b id="timeLeft">30s</b></div>
 <div class="metric">ROOM | ዙር<b id="roomId">--</b></div>
 </div>
@@ -321,11 +321,7 @@ function headers(extra){
 var h=Object.assign({'Content-Type':'application/json'},extra||{});
 if(tg&&tg.initData)h['X-Telegram-Init-Data']=tg.initData;
 var uid=getActiveUid();if(uid!=='self')h['X-Telegram-User-Id']=uid;
-if(managerPin){
-h['X-Manager-PIN']=managerPin;
-h['X-Manager-Pin']=managerPin;
-h['Authorization']='Bearer '+managerPin;
-}
+if(managerPin){h['X-Manager-PIN']=managerPin;h['Authorization']='Bearer '+managerPin;}
 return h;
 }
 async function api(path,opts){
@@ -334,11 +330,7 @@ var r=await fetch(API+path,Object.assign({},options,{headers:headers(options.hea
 var raw=await r.text();
 if(/^\s*</.test(raw))throw new Error('Server returned HTML instead of JSON.');
 var d={};try{d=raw?JSON.parse(raw):{};}catch(e){throw new Error('Server error (HTTP '+r.status+')');}
-if(!r.ok||d.success===false){
-var err=new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
-err.status=r.status;
-throw err;
-}
+if(!r.ok||d.success===false){var err=new Error(d.error_am||d.error||d.message||('HTTP '+r.status));err.status=r.status;throw err;}
 return d;
 }
 function money(n){return (Number(n)||0).toFixed(2);}
@@ -359,29 +351,15 @@ function getActiveCard(){return (game&&game.cartela&&game.cartela.cartela_no)?ga
 function enterPlayingCartelaView(){document.body.classList.add('cartela-locked');showPage('play');var c=$('myCard');if(c){c.classList.add('active-play-focus');c.scrollIntoView({behavior:'smooth',block:'nearest'});}}
 function startSelectionWindow(seconds){
 var sec=Number(seconds)>0?Number(seconds):SELECTION_WINDOW_SEC;
-serverRemainingSec=sec;
-serverDeadlineMs=Date.now()+sec*1000;
-document.body.classList.remove('cartela-locked');
-updateCountdownLabels();
+serverRemainingSec=sec;serverDeadlineMs=Date.now()+sec*1000;
+document.body.classList.remove('cartela-locked');updateCountdownLabels();
 }
 function syncSelectionCountdown(room,remServer){
-var status=(room&&room.status)||'OPEN';
-var isOpen=(status==='OPEN'||status==='REGISTRATION');
-var endSec=room&&(room.selection_ends_at||room.ends_at);
-if(endSec&&Number(endSec)>0){
-var parsed=Number(endSec);
-serverDeadlineMs=parsed>1e12?parsed:parsed*1000;
-serverRemainingSec=Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000));
-}else if(remServer!=null&&Number.isFinite(Number(remServer))&&Number(remServer)>0){
-serverRemainingSec=Math.ceil(Number(remServer));
-serverDeadlineMs=Date.now()+serverRemainingSec*1000;
-}else if(isOpen&&(!serverDeadlineMs||serverDeadlineMs<=Date.now())){
-startSelectionWindow(SELECTION_WINDOW_SEC);
-return;
-}else if(!isOpen){
-serverDeadlineMs=0;
-serverRemainingSec=0;
-}
+var status=(room&&room.status)||'OPEN',isOpen=(status==='OPEN'||status==='REGISTRATION'),endSec=room&&(room.selection_ends_at||room.ends_at);
+if(endSec&&Number(endSec)>0){var parsed=Number(endSec);serverDeadlineMs=parsed>1e12?parsed:parsed*1000;serverRemainingSec=Math.max(0,Math.ceil((serverDeadlineMs-Date.now())/1000));}
+else if(remServer!=null&&Number.isFinite(Number(remServer))&&Number(remServer)>0){serverRemainingSec=Math.ceil(Number(remServer));serverDeadlineMs=Date.now()+serverRemainingSec*1000;}
+else if(isOpen&&(!serverDeadlineMs||serverDeadlineMs<=Date.now())){startSelectionWindow(SELECTION_WINDOW_SEC);return;}
+else if(!isOpen){serverDeadlineMs=0;serverRemainingSec=0;}
 updateCountdownLabels();
 }
 function updateCountdownLabels(){
@@ -393,12 +371,7 @@ if($('selectionClock'))$('selectionClock').textContent=rem+'s';
 function ensureCountdownTicker(){
 if(!serverDeadlineMs)startSelectionWindow(SELECTION_WINDOW_SEC);
 if(selectionTickTimer)return;
-selectionTickTimer=setInterval(function(){
-if(serverDeadlineMs>0){
-updateCountdownLabels();
-if(Date.now()>=serverDeadlineMs&&(getActiveCard()||selectedCartelaNo))enterPlayingCartelaView();
-}
-},500);
+selectionTickTimer=setInterval(function(){if(serverDeadlineMs>0){updateCountdownLabels();if(Date.now()>=serverDeadlineMs&&(getActiveCard()||selectedCartelaNo))enterPlayingCartelaView();}},500);
 }
 function showPage(name){
 var pages=['home','play','deposit','wallet','history','manager'];
@@ -573,8 +546,7 @@ async function loadManager(fromLogin){
 var msg=$('managerMessage');
 if(!managerPin){if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');return;}
 try{
-var q='/api/manager/overview?pin='+encodeURIComponent(managerPin);
-var d=await api(q);
+var d=await api('/api/manager/overview?pin='+encodeURIComponent(managerPin));
 if(msg)msg.classList.add('hidden');
 if($('managerLogin'))$('managerLogin').classList.add('hidden');
 if($('managerData'))$('managerData').classList.remove('hidden');
