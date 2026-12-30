@@ -136,14 +136,6 @@ def _parse_float(raw_str):
         return None
 
 
-def _extract_receipt_timestamp(text):
-    match = re.search(
-        r"\b(\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}:\d{2}|\d{2}[-/]\d{2}[-/]\d{4}\s+\d{2}:\d{2}:\d{2})\b",
-        text or "",
-    )
-    return match.group(1) if match else None
-
-
 def _extract_amount_and_ref(text):
     cleaned_for_amount = re.sub(
         r"(?i)\b(?:your\s+)?(?:current\s+|available\s+|new\s+)?balance(?:\s+is)?\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:ETB|BIRR|ብር))?",
@@ -264,7 +256,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "How to play Guder Bingo:\n"
         "1. Transfer via TeleBirr to " + TELEBIRR_NUMBER + ".\n"
         "2. Paste your receipt text here, then enter your TeleBirr phone number.\n"
-        "3. Open the Mini App within 30 seconds, choose a cartela (1–800), and press BINGO when you complete a line or four corners.",
+        "3. Open the Mini App within 30 seconds, choose a cartela (1–800), and press BINGO when you complete a line.",
         reply_markup=build_keyboard(user.id if user else None),
     )
 
@@ -295,7 +287,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         receipt_text = pending_receipt.get("receipt_text", "")
         amount = pending_receipt.get("amount") or 10.0
         reference = pending_receipt.get("reference") or ""
-        paid_at = pending_receipt.get("paid_at")
 
         res = _post_api(
             "/api/bot/deposit",
@@ -309,8 +300,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "receipt": receipt_text,
                 "amount": amount,
                 "payer_reference": reference,
-                "paid_at": paid_at,
-                "inline_entry": True,
                 "credit_now": True,
             },
         )
@@ -318,31 +307,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         if res and res.get("success"):
             credited_amt = float(
-                res.get("amount_credited", res.get("credited_amount", res.get("amount", amount)))
+                res.get("amount_credited", res.get("amount", amount))
             )
             credited_ref = res.get("reference") or reference or "VERIFIED"
             bal = float(res.get("balance", 0.0))
             await update.message.reply_text(
-                f"✅ *Fresh Receipt Accepted & Credited | ደረሰኝ ተቀባይነት አግኝቷል*\n"
+                f"✅ *Deposit Credited & Game Unlocked | ገንዘብ ተጨምሯል*\n"
                 f"Phone: `{normalized_phone}`\n"
                 f"Amount: *{credited_amt:.2f} ETB*\n"
                 f"Reference: `{credited_ref}`\n"
                 f"New Balance: *{bal:.2f} ETB*\n\n"
                 "Tap *🎮 Play Guder Bingo | ጨዋታ ጀምር* below and select your cartela within *30 seconds*!",
-                reply_markup=kb,
-                parse_mode="Markdown",
-            )
-            return
-
-        if res and res.get("routed_to_wallet"):
-            bal = float(res.get("balance", 0.0))
-            credited_amt = float(res.get("credited_amount", amount))
-            await update.message.reply_text(
-                f"👛 *Delayed Receipt Stored in Wallet | የዘገየ ደረሰኝ በዋሌት ተቀምጧል*\n"
-                f"Inline entry only accepts receipts paid within *1–2 minutes* during a running game.\n"
-                f"Stored in Wallet: *{credited_amt:.2f} ETB*\n"
-                f"Wallet Balance: *{bal:.2f} ETB*\n\n"
-                "Open *🎮 Play Guder Bingo | ጨዋታ ጀምር* to join from your wallet.",
                 reply_markup=kb,
                 parse_mode="Markdown",
             )
@@ -402,13 +377,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     amount, reference = _extract_amount_and_ref(text)
-    paid_at = _extract_receipt_timestamp(text)
     if user and (amount is not None or _looks_like_receipt_attempt(text)):
         context.user_data["pending_receipt"] = {
             "receipt_text": text,
             "amount": amount or 10.0,
             "reference": reference or "",
-            "paid_at": paid_at,
         }
         await update.message.reply_text(
             "📩 *Receipt Received | ደረሰኝ ደርሷል*\n\n"
