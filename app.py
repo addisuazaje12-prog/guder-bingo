@@ -414,6 +414,13 @@ def api_save_phone():
     return jsonify({"success": True, "phone": phone})
 
 
+@app.route("/api/deposit/confirm-phone", methods=["POST", "OPTIONS"])
+def api_confirm_phone():
+    if request.method == "OPTIONS":
+        return ("", 204)
+    return api_save_phone()
+
+
 @app.route("/api/deposit/receipt", methods=["POST", "OPTIONS"])
 def api_deposit_receipt():
     if request.method == "OPTIONS":
@@ -426,50 +433,77 @@ def api_deposit_receipt():
 
     parsed, err = parse_fresh_telebirr_receipt(raw_text)
     if err:
-        return jsonify({"success": False, "error": err}), 400
+        return jsonify({"success": False, "error": f"invalid receipt — {err}"}), 400
 
     with DB_LOCK:
         conn = get_conn()
-        ensure_player(conn, uid, name=player_name, phone=phone)
-        existing = conn.execute("SELECT id FROM receipts WHERE tx_id = ?", (parsed["tx_id"],)).fetchone()
-        if existing is not None:
-            conn.close()
-            return jsonify({"success": False, "error": "Duplicate TeleBirr receipt already used."}), 409
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            ensure_player(conn, uid, name=player_name, phone=phone)
+            if phone:
+                conn.execute(
+                    "UPDATE players SET phone = ?, updated_at = ? WHERE uid = ?",
+                    (phone, now_eat_iso(), uid),
+                )
 
-        conn.execute(
-            """
-            INSERT INTO receipts (tx_id, uid, receiver, amount, paid_at, age_seconds, raw_text, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                parsed["tx_id"],
-                uid,
-                parsed["receiver"],
-                parsed["amount"],
-                parsed["paid_at"],
-                parsed["age_seconds"],
-                raw_text,
-                now_eat_iso(),
-            ),
-        )
-        conn.execute(
-            "UPDATE players SET balance = balance + ?, updated_at = ? WHERE uid = ?",
-            (parsed["amount"], now_eat_iso(), uid),
-        )
-        player = conn.execute("SELECT balance FROM players WHERE uid = ?", (uid,)).fetchone()
-        room = advance_room_locked(conn, time.time())
-        conn.commit()
-        seconds_left = max(0, int(float(room["selection_ends_at"]) - time.time()))
-        payload = {
+            existing = conn.execute(
+                "SELECT id FROM receipts WHERE tx_id = ?", (parsed["tx_id"],)
+            ).fetchone()
+            if existing is not None:
+                conn.rollback()
+                return jsonify(
+                    {"success": False, "error": "invalid receipt — duplicate transaction ID"}
+                ), 409
+
+            credited = round(float(parsed["amount"]), 2)
+            conn.execute(
+                """
+                INSERT INTO receipts (tx_id, uid, receiver, amount, paid_at, age_seconds, raw_text, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    parsed["tx_id"],
+                    uid,
+                    parsed["receiver"],
+                    credited,
+                    parsed["paid_at"],
+                    parsed["age_seconds"],
+                    raw_text,
+                    now_eat_iso(),
+                ),
+            )
+            conn.execute(
+                "UPDATE players SET balance = ROUND(balance + ?, 2), updated_at = ? WHERE uid = ?",
+                (credited, now_eat_iso(), uid),
+            )
+            room = advance_room_locked(conn, time.time())
+            updated_player = conn.execute(
+                "SELECT balance, phone FROM players WHERE uid = ?", (uid,)
+            ).fetchone()
+            conn.commit()
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            return jsonify(
+                {"success": False, "error": "invalid receipt — duplicate transaction ID"}
+            ), 409
+        except Exception as exc:
+            conn.rollback()
+            return jsonify({"success": False, "error": f"Deposit failed: {exc}"}), 500
+        finally:
+            conn.close()
+
+    seconds_left = max(0, int(float(room["selection_ends_at"]) - time.time()))
+    return jsonify(
+        {
             "success": True,
             "tx_id": parsed["tx_id"],
-            "credited_amount": round(parsed["amount"], 2),
-            "balance": round(float(player["balance"]), 2),
+            "credited_amount": credited,
+            "balance": round(float(updated_player["balance"]), 2),
+            "phone": updated_player["phone"],
             "age_seconds": parsed["age_seconds"],
             "selection_seconds": min(SELECTION_SECONDS, seconds_left or SELECTION_SECONDS),
         }
-        conn.close()
-    return jsonify(payload)
+    )
 
 
 @app.route("/api/game/state", methods=["GET", "OPTIONS"])
@@ -599,7 +633,6 @@ def api_bingo_claim():
     if request.method == "OPTIONS":
         return ("", 204)
     uid = resolve_uid()
-    body = request.get_json(silent=True) or {}
     now_ts = time.time()
 
     with DB_LOCK:
@@ -686,25 +719,68 @@ def api_history():
 def api_manager_overview():
     if request.method == "OPTIONS":
         return ("", 204)
-    pin = (request.headers.get("X-Manager-PIN") or "").strip()
+    pin = (request.headers.get("X-Manager-PIN") or request.args.get("pin") or "").strip()
     if pin != MANAGER_PIN:
         return jsonify({"success": False, "error": "Invalid manager PIN."}), 401
+
     with DB_LOCK:
         conn = get_conn()
         players_count = conn.execute("SELECT COUNT(*) AS c FROM players").fetchone()["c"]
         deposits_count = conn.execute("SELECT COUNT(*) AS c FROM receipts").fetchone()["c"]
         winners_count = conn.execute("SELECT COUNT(*) AS c FROM winners_history").fetchone()["c"]
-        total_deposits = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM receipts").fetchone()["s"]
-        total_balance = conn.execute("SELECT COALESCE(SUM(balance), 0) AS s FROM players").fetchone()["s"]
+        total_deposits = conn.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS s FROM receipts"
+        ).fetchone()["s"]
+        total_balance = conn.execute(
+            "SELECT COALESCE(SUM(balance), 0) AS s FROM players"
+        ).fetchone()["s"]
+
+        players = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT p.uid, p.name, p.phone, ROUND(p.balance, 2) AS balance,
+                       COALESCE(SUM(r.amount), 0) AS deposited_total,
+                       COUNT(r.id) AS receipt_count
+                FROM players p
+                LEFT JOIN receipts r ON r.uid = p.uid
+                GROUP BY p.uid
+                ORDER BY p.balance DESC, p.updated_at DESC
+                LIMIT 200
+                """
+            ).fetchall()
+        ]
+        winners = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT room_id, winner_name, cartela_no, winning_pattern,
+                       ROUND(prize_amount, 2) AS prize_amount, phone, created_at
+                FROM winners_history
+                ORDER BY id DESC
+                LIMIT 100
+                """
+            ).fetchall()
+        ]
+        room = conn.execute("SELECT * FROM rooms ORDER BY room_id DESC LIMIT 1").fetchone()
         conn.close()
+
     return jsonify(
         {
             "success": True,
-            "players_count": players_count,
-            "deposits_count": deposits_count,
-            "winners_count": winners_count,
+            "players_count": int(players_count),
+            "deposits_count": int(deposits_count),
+            "winners_count": int(winners_count),
             "total_deposits": round(float(total_deposits), 2),
             "total_balance": round(float(total_balance), 2),
+            "room": {
+                "room_id": int(room["room_id"]) if room else None,
+                "status": room["status"] if room else "NONE",
+                "stake": float(room["stake"]) if room else 0.0,
+                "prize_amount": float(room["prize_amount"]) if room else 0.0,
+            },
+            "players": players,
+            "winners": winners,
         }
     )
 
