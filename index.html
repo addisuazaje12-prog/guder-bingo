@@ -371,7 +371,7 @@ return d;
 function money(n){return (Number(n)||0).toFixed(2);}
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
 });
 }
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
@@ -689,18 +689,11 @@ body:JSON.stringify({uid:uid,telegram_id:uid,player_name:getActivePlayerName(),p
 var rawResp=await r.text();
 if(/^\s*</.test(rawResp))throw new Error('Server returned HTML instead of JSON.');
 var d=rawResp?JSON.parse(rawResp):{};
-if(d&&d.routed_to_wallet){
-if(d.balance!=null)walletBalance=Number(d.balance);
-$('balance').textContent=money(walletBalance)+' ETB';
-updateLowBalanceDisplay();
-var delayedMsg='Delayed receipt: not accepted for inline entry. Stored in your wallet ('+money(walletBalance)+' ETB).';
-if(st){st.textContent=delayedMsg;st.classList.remove('hidden','good');st.classList.add('bad');}
-notify(delayedMsg);return;
-}
 if(!r.ok||d.success===false)throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
 if(d.balance!=null)walletBalance=Number(d.balance);
 $('balance').textContent=money(walletBalance)+' ETB';
-$('selectionBalance').textContent=money(walletBalance)+' ETB';
+if($('walletDetails'))$('walletDetails').textContent='Available balance | ያለው ሂሳብ: '+money(walletBalance)+' ETB';
+if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+' ETB';
 selectedCartelaNo=0;optimisticCartela=null;
 startSelectionWindow(d.selection_seconds||30);
 updateLowBalanceDisplay();renderCartelas();showPage('play');
@@ -744,6 +737,12 @@ syncSelectionCountdown(d.room,d.seconds_left);
 renderCartelas();renderCalledBoard(d.called_numbers||[]);renderMyCard();
 processNewCalls(d.room.room_id,d.called_numbers||[]);
 if(d.winner)showWinnerOverlay(d.winner);
+var winners=d.recent_winners||[];
+if($('recentWinners')){
+$('recentWinners').innerHTML=winners.length?winners.map(function(w){
+return '<div>#'+safe(w.cartela_no)+' '+safe(w.winner_name||'Player')+' ('+safe(w.winning_pattern||'BINGO')+')</div>';
+}).join(''):'No winners yet. | አሸናፊ የለም።';
+}
 }
 }catch(e){}finally{gameRefreshBusy=false;}
 }
@@ -756,12 +755,32 @@ box.innerHTML=rows.length?rows.map(function(r){return '<div class="list-item">Ro
 }catch(e){box.textContent='Could not load history.';}
 }
 async function loadManager(){
+var msg=$('managerMessage');
 try{
 var d=await api('/api/manager/overview');
+if(msg)msg.classList.add('hidden');
 if($('mPlayers'))$('mPlayers').textContent=d.players_count||0;
 if($('mDeposits'))$('mDeposits').textContent=d.deposits_count||0;
 if($('mWinners'))$('mWinners').textContent=d.winners_count||0;
-}catch(e){}
+if($('mTotalDeposits'))$('mTotalDeposits').textContent=money(d.total_deposits||0)+' ETB';
+if($('mTotalBalance'))$('mTotalBalance').textContent=money(d.total_balance||0)+' ETB';
+if($('mRoom')&&d.room){
+$('mRoom').textContent='Room #'+safe(d.room.room_id)+' • Status: '+safe(d.room.status)+' • Derash: '+money(d.room.prize_amount||0)+' ETB';
+}
+var pRows=(d.players||[]).map(function(p){
+return '<tr><td>'+safe(p.name)+'</td><td>'+safe(p.uid)+'</td><td>'+safe(p.phone||'-')+'</td><td>'+money(p.balance)+' ETB</td></tr>';
+});
+if($('mPlayersTable'))$('mPlayersTable').innerHTML=pRows.length?pRows.join(''):'<tr><td colspan="4">No players yet.</td></tr>';
+var wRows=(d.winners||[]).map(function(w){
+return '<tr><td>'+safe(w.winner_name)+'</td><td>#'+safe(w.cartela_no)+'</td><td>'+money(w.prize_amount)+' ETB</td><td>'+safe(w.phone||'-')+'</td><td>'+safe(w.created_at||'')+'</td></tr>';
+});
+if($('mWinnersTable'))$('mWinnersTable').innerHTML=wRows.length?wRows.join(''):'<tr><td colspan="5">No winners yet.</td></tr>';
+}catch(err){
+managerPin='';
+if($('managerData'))$('managerData').classList.add('hidden');
+if($('managerLogin'))$('managerLogin').classList.remove('hidden');
+if(msg){msg.textContent=err.message||'Could not load manager data.';msg.classList.remove('hidden','good');msg.classList.add('bad');}
+}
 }
 function bindEvents(){
 var map={
@@ -776,6 +795,7 @@ testSoundButton:testAmharicSound,
 startPlayButton:function(){unlockAudio();refreshGame();},
 closeWinnerBtn:function(){dismissedWinnerRoom=lastWinnerRoom;if($('winnerScreen'))$('winnerScreen').classList.add('hidden');},
 managerLoginBtn:function(){managerPin=normalizePinValue($('managerPin')&&$('managerPin').value);if($('managerLogin'))$('managerLogin').classList.add('hidden');if($('managerData'))$('managerData').classList.remove('hidden');loadManager();},
+managerRefreshBtn:loadManager,
 managerLogoutBtn:function(){managerPin='';if($('managerData'))$('managerData').classList.add('hidden');if($('managerLogin'))$('managerLogin').classList.remove('hidden');},
 savePhoneBtn:function(){
 var p=normalizePhoneValue($('playerPhone')&&$('playerPhone').value);
