@@ -256,7 +256,8 @@ body.phase-running #play .live-layout{grid-template-columns:1fr}
 function $(id){return document.getElementById(id);}
 function showBanner(msg,isBad){
 var b=$('globalNotice');if(!b)return;
-b.textContent=msg;b.classList.remove('hidden','good','bad');
+b.textContent=msg;
+b.classList.remove('hidden','good','bad');
 b.classList.add(isBad?'bad':'good');
 }
 
@@ -277,8 +278,12 @@ var MIN_STAKE=10,SELECTION_WINDOW_SEC=30;
 var game={},walletBalance=0,managerPin='',audioUnlocked=false;
 var selectedCartelaNo=0,selectionDeadlineMs=Date.now()+SELECTION_WINDOW_SEC*1000;
 var receiptSubmitting=false,cartelaSubmitting=false,eventsBound=false;
+var syncedGameKey='';
 
-function normalizePinValue(v){return String(v==null?'':v).replace(/[\s\u200B-\u200D\uFEFF]/g,'');}
+function normalizePinValue(v){
+return String(v==null?'':v).replace(/[\s\u200B-\u200D\uFEFF]/g,'');
+}
+
 function normalizePhoneValue(v){
 var raw=String(v==null?'':v).trim();
 var digits=raw.replace(/\D/g,'');
@@ -287,45 +292,66 @@ if(digits.length===10&&digits.indexOf('09')===0)return '+251'+digits.slice(1);
 if(digits.length===9&&digits.charAt(0)==='9')return '+251'+digits;
 return raw;
 }
+
 function getUid(){
 var id=tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.id;
 return id?String(id):'self';
 }
+
 function withUid(path){
 var uid=getUid();
 return uid==='self'?path:(path+(path.indexOf('?')===-1?'?':'&')+'uid='+encodeURIComponent(uid));
 }
+
 function headers(){
 var h={'Content-Type':'application/json'};
 if(tg&&tg.initData)h['X-Telegram-Init-Data']=tg.initData;
-var uid=getUid();if(uid!=='self')h['X-Telegram-User-Id']=uid;
-if(managerPin){h['X-Manager-PIN']=managerPin;h['Authorization']='Bearer '+managerPin;}
+var uid=getUid();
+if(uid!=='self')h['X-Telegram-User-Id']=uid;
+if(managerPin){
+h['X-Manager-PIN']=managerPin;
+h['Authorization']='Bearer '+managerPin;
+}
 return h;
 }
+
 async function api(path,opts){
 var r=await fetch(API+path,Object.assign({headers:headers()},opts||{}));
 var raw=await r.text();
 if(/^\s*</.test(raw))throw new Error('Server returned HTML instead of JSON.');
 var d=raw?JSON.parse(raw):{};
-if(!r.ok||d.success===false){var err=new Error(d.error_am||d.error||d.message||('HTTP '+r.status));err.status=r.status;throw err;}
+if(!r.ok||d.success===false){
+var err=new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
+err.status=r.status;
+throw err;
+}
 return d;
 }
+
 function money(n){return (Number(n)||0).toFixed(2);}
+
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
+return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
 });
 }
+
 function notify(msg){showBanner(msg,false);}
 
 function showPage(name){
 var pages=['home','play','deposit','wallet','history','manager'];
 if(pages.indexOf(name)===-1)return;
+
 if($('welcomePanel'))$('welcomePanel').classList.toggle('hidden',name!=='home');
-pages.forEach(function(p){if($(p))$(p).classList.toggle('hidden',p!==name);});
+
+pages.forEach(function(p){
+if($(p))$(p).classList.toggle('hidden',p!==name);
+});
+
 document.querySelectorAll('.nav button').forEach(function(b){
 b.classList.toggle('active-tab',b.getAttribute('data-page')===name);
 });
+
 if(name==='play'){refreshWallet();refreshGame();}
 if(name==='wallet')refreshWallet();
 if(name==='history')refreshHistory();
@@ -333,189 +359,446 @@ if(name==='manager'&&managerPin)loadManager(false);
 }
 
 function startSelectionWindow(sec){
-var s=Number(sec)>0?Number(sec):SELECTION_WINDOW_SEC;
+var s=Number(sec);
+if(!Number.isFinite(s)||s<0)s=SELECTION_WINDOW_SEC;
+
 selectionDeadlineMs=Date.now()+s*1000;
-document.body.classList.remove('cartela-locked');
+
+if(s>0)document.body.classList.remove('cartela-locked');
+
 updateCountdown();
 }
+
 function updateCountdown(){
 var rem=Math.max(0,Math.ceil((selectionDeadlineMs-Date.now())/1000));
+
 if($('timeLeft'))$('timeLeft').textContent=rem+'s';
 if($('selectionClock'))$('selectionClock').textContent=rem+'s';
+
+if(rem===0&&document.body.classList.contains('phase-open')){
+document.body.classList.add('cartela-locked');
+
+if($('selectionMessage')){
+$('selectionMessage').textContent='Selection time is over. Please wait for the next round.';
+}
+}
 }
 
 function renderCartelas(){
-var box=$('cartelas');if(!box)return;
+var box=$('cartelas');
+if(!box)return;
+
 var taken=new Set((game&&game.taken_cartelas)||[]);
 var mine=(game&&game.cartela&&game.cartela.cartela_no)||selectedCartelaNo||0;
 var html='';
+
 for(var i=1;i<=800;i++){
 var cls='cartela'+(i===mine?' mine':(taken.has(i)?' taken':''));
 html+='<button type="button" class="'+cls+'" data-cartela="'+i+'">'+i+'</button>';
 }
+
 box.innerHTML=html;
 }
 
 function renderBoard(nums){
-var box=$('calledBoard');if(!box)return;
-var set=new Set((nums||[]).map(Number)),html='';
-for(var r=0;r<15;r++)for(var c=0;c<5;c++){var n=c*15+r+1;html+='<div class="bingo-cell'+(set.has(n)?' called':'')+'">'+n+'</div>';}
+var box=$('calledBoard');
+if(!box)return;
+
+var set=new Set((nums||[]).map(Number));
+var html='';
+
+for(var r=0;r<15;r++){
+for(var c=0;c<5;c++){
+var n=c*15+r+1;
+html+='<div class="bingo-cell'+(set.has(n)?' called':'')+'">'+n+'</div>';
+}
+}
+
 box.innerHTML=html;
+
 var last=nums&&nums.length?nums[nums.length-1]:null;
-if($('lastCall'))$('lastCall').textContent=last?('Called: '+last):'Waiting for first number';
+
+if($('lastCall')){
+$('lastCall').textContent=last?('Called: '+last):'Waiting for first number';
+}
 }
 
 async function selectCartela(num){
 if(cartelaSubmitting)return;
-if(walletBalance<MIN_STAKE){notify('Deposit at least 10 ETB to select a cartela.');return;}
+
+if(Date.now()>=selectionDeadlineMs){
+updateCountdown();
+notify('Selection time is over. Please wait for the next round.');
+return;
+}
+
+if(walletBalance<MIN_STAKE){
+notify('Deposit at least 10 ETB to select a cartela.');
+return;
+}
+
+if(!Number.isInteger(num)||num<1||num>800)return;
+
+if(document.body.classList.contains('phase-running')){
+notify('Cartela selection is closed.');
+return;
+}
+
+if(document.body.classList.contains('cartela-locked')){
+notify('Cartela selection is closed.');
+return;
+}
+
 cartelaSubmitting=true;
+
 try{
-var d=await api(withUid('/api/cartela/select'),{method:'POST',body:JSON.stringify({cartela_no:num,uid:getUid()})});
+var d=await api(withUid('/api/cartela/select'),{
+method:'POST',
+body:JSON.stringify({cartela_no:num,uid:getUid()})
+});
+
 selectedCartelaNo=num;
-if(d.balance!=null){walletBalance=Number(d.balance);$('balance').textContent=money(walletBalance)+' ETB';}
+
+if(d.balance!=null){
+walletBalance=Number(d.balance);
+$('balance').textContent=money(walletBalance)+' ETB';
+}
+
 renderCartelas();
+
 if($('myCard'))$('myCard').textContent='Selected Cartela #'+num;
+
 document.body.classList.add('cartela-locked');
+
 notify('Cartela #'+num+' locked!');
-}catch(e){notify(e.message||'Could not select cartela.');}
-finally{cartelaSubmitting=false;}
+
+}catch(e){
+notify(e.message||'Could not select cartela.');
+}finally{
+cartelaSubmitting=false;
+}
 }
 
 async function submitTelebirrReceipt(){
 if(receiptSubmitting)return;
+
 var ta=$('receiptText');
 var raw=(ta&&ta.value||'').trim();
-if(!raw){notify('Paste your TeleBirr receipt text first.');return;}
+
+if(!raw){
+notify('Paste your TeleBirr receipt text first.');
+return;
+}
+
 receiptSubmitting=true;
+
 try{
-var d=await api(withUid('/api/deposit/receipt'),{method:'POST',body:JSON.stringify({uid:getUid(),receipt_text:raw,receipt:raw})});
+var d=await api(withUid('/api/deposit/receipt'),{
+method:'POST',
+body:JSON.stringify({uid:getUid(),receipt_text:raw,receipt:raw})
+});
+
 if(d.balance!=null)walletBalance=Number(d.balance);
+
 $('balance').textContent=money(walletBalance)+' ETB';
+
+syncedGameKey='';
 startSelectionWindow(d.selection_seconds||SELECTION_WINDOW_SEC);
+
 showPage('play');
+
 notify('Receipt accepted. Pick your cartela within 30 seconds.');
+
 }catch(e){
-var st=$('receiptStatus');if(st){st.textContent=e.message||'Verification failed.';st.className='status bad';}
+var st=$('receiptStatus');
+
+if(st){
+st.textContent=e.message||'Verification failed.';
+st.className='status bad';
+}
+
 notify(e.message||'Verification failed.');
-}finally{receiptSubmitting=false;}
+
+}finally{
+receiptSubmitting=false;
+}
 }
 
 async function refreshWallet(){
 try{
 var d=await api(withUid('/api/wallet'));
+
 if(d&&d.balance!=null){
 walletBalance=Number(d.balance)||0;
+
 $('balance').textContent=money(walletBalance)+' ETB';
-if($('walletDetails'))$('walletDetails').textContent='Available balance: '+money(walletBalance)+' ETB';
-if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+' ETB';
+
+if($('walletDetails')){
+$('walletDetails').textContent='Available balance: '+money(walletBalance)+' ETB';
 }
-}catch(e){showBanner('Wallet sync: '+(e.message||e),true);}
+
+if($('selectionBalance')){
+$('selectionBalance').textContent=money(walletBalance)+' ETB';
+}
+}
+
+}catch(e){
+showBanner('Wallet sync: '+(e.message||e),true);
+}
 }
 
 async function refreshGame(){
 try{
 var d=await api(withUid('/api/game/state'));
+
 if(!d||!d.room)return;
+
 game=d;
+
 var status=d.room.status||'OPEN';
+
 document.body.classList.toggle('phase-open',status==='OPEN'||status==='REGISTRATION');
 document.body.classList.toggle('phase-running',status==='PLAYING'||status==='PREPARATION');
+
 if($('phase'))$('phase').textContent=status;
 if($('roomId'))$('roomId').textContent=d.room.room_id||'--';
-if(typeof d.seconds_left==='number'&&d.seconds_left>0)startSelectionWindow(d.seconds_left);
+
+var roomKey=String(d.room.room_id||'')+'|'+
+String(d.room.round_id||d.room.game_id||d.room.id||'')+'|'+
+String(status);
+
+if(roomKey!==syncedGameKey){
+syncedGameKey=roomKey;
+
+if(typeof d.seconds_left==='number'&&d.seconds_left>=0){
+startSelectionWindow(d.seconds_left);
+}
+}
+
 renderCartelas();
 renderBoard(d.called_numbers||[]);
-}catch(e){showBanner('Game sync: '+(e.message||e),true);}
+
+}catch(e){
+showBanner('Game sync: '+(e.message||e),true);
+}
 }
 
 async function refreshHistory(){
 try{
 var d=await api('/api/history');
 var rows=d.results||[];
-$('historyList').innerHTML=rows.length?rows.map(function(r){return '<div class="list-item">Room #'+safe(r.room_id)+' • '+safe(r.winner_name||'Player')+'</div>';}).join(''):'No completed games yet.';
-}catch(e){$('historyList').textContent='History error: '+(e.message||e);}
+
+$('historyList').innerHTML=rows.length?
+rows.map(function(r){
+return '<div class="list-item">Room #'+safe(r.room_id)+' • '+safe(r.winner_name||'Player')+'</div>';
+}).join(''):'No completed games yet.';
+
+}catch(e){
+$('historyList').textContent='History error: '+(e.message||e);
+}
 }
 
 async function loadManager(fromLogin){
 var pin=normalizePinValue(($('managerPin')&&$('managerPin').value)||managerPin);
-if(!pin){notify('Enter your manager PIN first.');return;}
+
+if(!pin){
+notify('Enter your manager PIN first.');
+return;
+}
+
 managerPin=pin;
+
 try{
 var d=await api('/api/manager/overview?pin='+encodeURIComponent(pin));
+
 $('managerLogin').classList.add('hidden');
 $('managerMessage').classList.add('hidden');
 $('managerData').classList.remove('hidden');
+
 $('mPlayers').textContent=d.players_count||0;
 $('mDeposits').textContent=d.deposits_count||0;
 $('mWinners').textContent=d.winners_count||0;
-$('mRoom').textContent='Room #'+(d.room&&d.room.room_id||'--')+' • '+(d.room&&d.room.status||'OPEN');
-$('mPlayersTable').innerHTML=(d.players||[]).map(function(p){return '<tr><td>'+safe(p.name)+'</td><td>'+safe(p.uid)+'</td><td>'+safe(p.phone||'-')+'</td><td>'+money(p.balance)+' ETB</td></tr>';}).join('');
+
+$('mRoom').textContent='Room #'+
+(d.room&&d.room.room_id||'--')+' • '+
+(d.room&&d.room.status||'OPEN');
+
+$('mPlayersTable').innerHTML=(d.players||[]).map(function(p){
+return '<tr><td>'+safe(p.name)+'</td><td>'+safe(p.uid)+'</td><td>'+
+safe(p.phone||'-')+'</td><td>'+money(p.balance)+' ETB</td></tr>';
+}).join('');
+
 }catch(e){
 if(e.status===401||e.status===403)managerPin='';
+
 $('managerData').classList.add('hidden');
 $('managerLogin').classList.remove('hidden');
+
 var msg=$('managerMessage');
-if(msg){msg.textContent=(fromLogin?'PIN check failed: ':'')+(e.message||e);msg.className='status bad';}
+
+if(msg){
+msg.textContent=(fromLogin?'PIN check failed: ':'')+(e.message||e);
+msg.className='status bad';
+}
 }
 }
 
 function bindEvents(){
-if(eventsBound)return;eventsBound=true;
+if(eventsBound)return;
+eventsBound=true;
+
 document.addEventListener('click',function(e){
+
 var btn=e.target&&e.target.closest?e.target.closest('button'):null;
+
 if(!btn||btn.disabled)return;
+
 var cartela=btn.getAttribute('data-cartela');
-if(cartela){selectCartela(Number(cartela));return;}
+
+if(cartela){
+selectCartela(Number(cartela));
+return;
+}
+
 var page=btn.getAttribute('data-page');
-if(page){showPage(page);return;}
+
+if(page){
+showPage(page);
+return;
+}
+
 switch(btn.id){
-case 'navInviteBtn':notify('Invite: '+BOT+'?start=ref_'+getUid(),false);break;
-case 'welcomeStartBtn':case 'startPlayButton':startSelectionWindow(SELECTION_WINDOW_SEC);showPage('play');break;
+
+case 'navInviteBtn':
+notify('Invite: '+BOT+'?start=ref_'+getUid(),false);
+break;
+
+case 'welcomeStartBtn':
+case 'startPlayButton':
+showPage('play');
+break;
+
 case 'testSoundButton':
 audioUnlocked=true;
-try{var a=new Audio(AUDIO_BASE+'b1.mp3');a.play().catch(function(){});}catch(err){}
+try{
+var a=new Audio(AUDIO_BASE+'b1.mp3');
+a.play().catch(function(){});
+}catch(err){}
 notify('Audio test triggered.');
 break;
-case 'lowBalanceDepositBtn':case 'walletDepositBtn':case 'homeDepositBtn':showPage('deposit');break;
+
+case 'lowBalanceDepositBtn':
+case 'walletDepositBtn':
+case 'homeDepositBtn':
+showPage('deposit');
+break;
+
 case 'copyTelebirrBtn':
-if(navigator.clipboard)navigator.clipboard.writeText(TELEBIRR_NUMBER).catch(function(){});
-var fb=$('copyFeedback');if(fb){fb.textContent='Copied '+TELEBIRR_NUMBER;fb.classList.remove('hidden');}
+if(navigator.clipboard){
+navigator.clipboard.writeText(TELEBIRR_NUMBER).catch(function(){});
+}
+var fb=$('copyFeedback');
+if(fb){
+fb.textContent='Copied '+TELEBIRR_NUMBER;
+fb.classList.remove('hidden');
+}
 notify('Copied '+TELEBIRR_NUMBER,false);
 break;
-case 'submitReceiptBtn':submitTelebirrReceipt();break;
-case 'openBotDepositBtn':window.open(BOT,'_blank');break;
-case 'refreshWalletBtn':refreshWallet();break;
+
+case 'submitReceiptBtn':
+submitTelebirrReceipt();
+break;
+
+case 'openBotDepositBtn':
+window.open(BOT,'_blank');
+break;
+
+case 'refreshWalletBtn':
+refreshWallet();
+break;
+
 case 'savePhoneBtn':
 var ph=normalizePhoneValue($('playerPhone')&&$('playerPhone').value);
-if(!ph){notify('Enter a valid phone number.');return;}
-api(withUid('/api/profile/phone'),{method:'POST',body:JSON.stringify({phone:ph})}).catch(function(){});
+
+if(!ph){
+notify('Enter a valid phone number.');
+return;
+}
+
+api(withUid('/api/profile/phone'),{
+method:'POST',
+body:JSON.stringify({phone:ph})
+}).catch(function(){});
+
 notify('Phone saved.');
 break;
-case 'managerLoginBtn':loadManager(true);break;
-case 'managerRefreshBtn':loadManager(false);break;
-case 'managerLogoutBtn':managerPin='';$('managerData').classList.add('hidden');$('managerLogin').classList.remove('hidden');break;
-case 'claimButton':notify('Claim submitted for Cartela #'+selectedCartelaNo,false);break;
-case 'closeWinnerBtn':$('winnerScreen').classList.add('hidden');break;
+
+case 'managerLoginBtn':
+loadManager(true);
+break;
+
+case 'managerRefreshBtn':
+loadManager(false);
+break;
+
+case 'managerLogoutBtn':
+managerPin='';
+$('managerData').classList.add('hidden');
+$('managerLogin').classList.remove('hidden');
+break;
+
+case 'claimButton':
+notify('Claim submitted for Cartela #'+selectedCartelaNo,false);
+break;
+
+case 'closeWinnerBtn':
+$('winnerScreen').classList.add('hidden');
+break;
 }
+
 },true);
+
 var pinInput=$('managerPin');
-if(pinInput)pinInput.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();loadManager(true);}});
+
+if(pinInput){
+pinInput.addEventListener('keydown',function(e){
+if(e.key==='Enter'){
+e.preventDefault();
+loadManager(true);
+}
+});
+}
 }
 
 function boot(){
-if($('playerName'))$('playerName').textContent='ID: '+getUid();
+
+if($('playerName')){
+$('playerName').textContent='ID: '+getUid();
+}
+
 bindEvents();
 renderCartelas();
 renderBoard([]);
+
 startSelectionWindow(SELECTION_WINDOW_SEC);
-setInterval(updateCountdown,500);
-setInterval(function(){refreshGame();refreshWallet();},4000);
+
+setInterval(updateCountdown,250);
+
+setInterval(function(){
+refreshGame();
+refreshWallet();
+},4000);
+
 refreshGame();
 refreshWallet();
 }
 
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);
-else boot();
+if(document.readyState==='loading'){
+document.addEventListener('DOMContentLoaded',boot);
+}else{
+boot();
+}
+
 })();
 </script>
 </body>
