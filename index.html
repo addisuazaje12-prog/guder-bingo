@@ -83,7 +83,11 @@ h2,h3{color:var(--gold)}
   border-radius:10px;
   text-align:center;
 }
-.stat strong{display:block;color:var(--gold);font-size:20px}
+.stat strong{
+  display:block;
+  color:var(--gold);
+  font-size:20px;
+}
 .full{width:100%;margin-top:8px}
 .secondary{background:#66518e}
 .danger{background:var(--red)}
@@ -452,6 +456,11 @@ let countdownTimer = null;
 let pollingTimer = null;
 let currentRoom = null;
 let cachedManagerOverview = null;
+let lastCountdownKey = "";
+
+/* ======================================
+   BASIC HELPERS
+====================================== */
 
 const $ = id => document.getElementById(id);
 
@@ -489,16 +498,51 @@ function normalizePinValue(value){
   return String(value || "").trim();
 }
 
+function isValidNumber(value){
+  return value !== null &&
+    value !== undefined &&
+    value !== "" &&
+    Number.isFinite(Number(value));
+}
+
+function getBalanceFromResponse(d){
+
+  if(!d || typeof d!=="object")return null;
+
+  const candidates=[
+    d.balance,
+    d.available_balance,
+    d.wallet_balance,
+    d.current_balance,
+    d.wallet && d.wallet.balance,
+    d.data && d.data.balance,
+    d.user && d.user.balance
+  ];
+
+  for(const value of candidates){
+    if(isValidNumber(value)){
+      return Number(value);
+    }
+  }
+
+  return null;
+}
+
 function loadPhoneRegistry(){
   try{
-    return JSON.parse(localStorage.getItem("guder_phone_registry") || "{}");
+    return JSON.parse(
+      localStorage.getItem("guder_phone_registry") || "{}"
+    );
   }catch(e){
     return {};
   }
 }
 
 function savePhoneRegistry(data){
-  localStorage.setItem("guder_phone_registry",JSON.stringify(data));
+  localStorage.setItem(
+    "guder_phone_registry",
+    JSON.stringify(data)
+  );
 }
 
 /* ======================================
@@ -536,8 +580,15 @@ async function api(path,options={}){
   }catch(e){}
 
   if(!response.ok){
-    throw new Error(data.detail || data.error || data.message ||
-      "Server request failed: "+response.status);
+
+    const message=
+      data.detail ||
+      data.error ||
+      data.message ||
+      data.status ||
+      "Server request failed: "+response.status;
+
+    throw new Error(String(message));
   }
 
   return data;
@@ -566,11 +617,22 @@ function showPage(page){
     home:null
   };
 
-  if(map[page])$(map[page]).classList.add("active");
+  if(map[page]){
+    $(map[page]).classList.add("active");
+  }
 
-  if(page==="wallet")refreshBalance();
-  if(page==="history")loadHistory();
-  if(page==="game")refreshGame();
+  if(page==="wallet"){
+    refreshBalance();
+  }
+
+  if(page==="history"){
+    loadHistory();
+  }
+
+  if(page==="game"){
+    refreshGame();
+    refreshBalance();
+  }
 }
 
 $("welcomeStartBtn").onclick=()=>showPage("game");
@@ -580,9 +642,13 @@ $("navWalletBtn").onclick=()=>showPage("wallet");
 $("navManagerBtn").onclick=()=>showPage("manager");
 
 $("navInviteBtn").onclick=()=>{
+
   const link="https://t.me/"+BOT_USERNAME+"?start=invite";
+
   if(navigator.clipboard){
-    navigator.clipboard.writeText(link).then(()=>toast("Invite link copied"));
+    navigator.clipboard.writeText(link)
+      .then(()=>toast("Invite link copied"))
+      .catch(()=>toast(link));
   }else{
     toast(link);
   }
@@ -615,18 +681,56 @@ function buildCartelaGrid(){
   }
 }
 
+function updateCartelaAvailability(taken){
+
+  if(!Array.isArray(taken))return;
+
+  document.querySelectorAll(".cartela").forEach(button=>{
+
+    const number=Number(button.dataset.cartela);
+    const isTaken=taken.some(n=>Number(n)===number);
+
+    if(isTaken && number!==Number(selectedCartela)){
+      button.classList.add("taken");
+      button.disabled=true;
+    }else if(number!==Number(selectedCartela)){
+      button.classList.remove("taken");
+      button.disabled=false;
+    }
+  });
+}
+
+/* ======================================
+   CARTELA SELECTION
+====================================== */
+
+/*
+ IMPORTANT:
+ Do not block selection using walletBalance here.
+ The browser balance may be outdated after a deposit.
+
+ The backend must check the real wallet balance,
+ game room, cartela availability and stake.
+*/
+
 async function selectCartela(number,button){
 
-  if(walletBalance<STAKE){
-    $("lowBalance").classList.remove("hidden");
-    toast("Please deposit at least 10 ETB");
+  if(!userId && !(tg && tg.initData)){
+    toast("Please open Guder Bingo inside Telegram.");
     return;
   }
 
   if(selectionDeadline && Date.now()>=selectionDeadline){
-    toast("Selection time has ended");
+    toast("Selection time has ended.");
     return;
   }
+
+  if(button.disabled || button.classList.contains("taken")){
+    toast("This cartela is already taken.");
+    return;
+  }
+
+  button.disabled=true;
 
   try{
 
@@ -634,31 +738,73 @@ async function selectCartela(number,button){
       method:"POST",
       body:JSON.stringify({
         cartela_no:number,
+        cartela_number:number,
         cartela:number,
         user_id:userId
       })
     });
 
+    if(
+      result.success===false ||
+      result.status==="insufficient_balance"
+    ){
+      throw new Error(
+        result.message ||
+        "Insufficient balance. Please deposit at least 10 ETB."
+      );
+    }
+
     selectedCartela=number;
 
     document.querySelectorAll(".cartela")
-      .forEach(x=>x.classList.remove("selected","mine"));
+      .forEach(el=>{
+        el.classList.remove("selected","mine");
+      });
 
     button.classList.add("selected","mine");
+    button.disabled=false;
 
     $("myCard").textContent="Cartela #"+number;
+    $("claimButton").disabled=false;
 
-    if(result.balance!=null){
-      walletBalance=Number(result.balance);
+    const returnedBalance=getBalanceFromResponse(result);
+
+    if(returnedBalance!==null){
+      walletBalance=returnedBalance;
       updateBalanceDisplays();
     }
 
-    toast("Cartela selected: "+number);
+    $("lowBalance").classList.add("hidden");
 
+    toast("Cartela selected successfully: "+number);
+
+    await refreshBalance();
     await refreshGame();
 
   }catch(e){
-    toast(e.message);
+
+    const message=String(e.message||"");
+
+    if(
+      message.toLowerCase().includes("insufficient") ||
+      message.toLowerCase().includes("balance")
+    ){
+      $("lowBalance").classList.remove("hidden");
+      toast("Your Guder Bingo wallet needs at least 10 ETB.");
+      await refreshBalance();
+    }else{
+      toast(message);
+    }
+
+  }finally{
+
+    if(
+      button &&
+      !button.classList.contains("taken") &&
+      Number(button.dataset.cartela)!==Number(selectedCartela)
+    ){
+      button.disabled=false;
+    }
   }
 }
 
@@ -698,9 +844,17 @@ function renderCalledNumbers(numbers){
   $("boardCalled").textContent=calledNumbers.length;
 
   if(calledNumbers.length){
+
     const last=calledNumbers[calledNumbers.length-1];
+
     $("lastNumber").textContent=last;
     $("lastCalled").textContent="Called number: "+last;
+
+  }else{
+
+    $("lastNumber").textContent="--";
+    $("lastCalled").textContent=
+      "Waiting for first number | በመጠበቅ ላይ";
   }
 }
 
@@ -710,16 +864,37 @@ function renderCalledNumbers(numbers){
 
 function startSelectionWindow(seconds=30,serverDeadline=null){
 
-  if(countdownTimer){
-    clearInterval(countdownTimer);
+  let newDeadline;
+
+  if(serverDeadline!==null && serverDeadline!==undefined){
+
+    const parsed=Number(serverDeadline);
+
+    newDeadline=parsed>1000000000000
+      ?parsed
+      :parsed*1000;
+
+  }else{
+
+    newDeadline=Date.now()+Number(seconds)*1000;
   }
 
-  if(serverDeadline){
-    const parsed=Number(serverDeadline);
-    selectionDeadline=parsed>1000000000000
-      ? parsed : parsed*1000;
-  }else{
-    selectionDeadline=Date.now()+Number(seconds)*1000;
+  /*
+   If the server keeps returning the same deadline,
+   do not restart the timer.
+  */
+
+  if(
+    selectionDeadline===newDeadline &&
+    countdownTimer
+  ){
+    return;
+  }
+
+  selectionDeadline=newDeadline;
+
+  if(countdownTimer){
+    clearInterval(countdownTimer);
   }
 
   function updateCountdown(){
@@ -733,7 +908,9 @@ function startSelectionWindow(seconds=30,serverDeadline=null){
     $("timeLeft").textContent=remaining+" sec";
 
     if(remaining<=0){
+
       $("phase").textContent="Preparing";
+
       clearInterval(countdownTimer);
       countdownTimer=null;
     }
@@ -754,40 +931,103 @@ async function refreshGame(){
 
     const d=await api("/api/game/status");
 
-    if(d.balance!=null){
-      walletBalance=Number(d.balance);
+    const serverBalance=getBalanceFromResponse(d);
+
+    if(serverBalance!==null){
+      walletBalance=serverBalance;
       updateBalanceDisplays();
     }
 
-    $("phase").textContent=d.phase||d.game_status||"Live";
+    $("phase").textContent=
+      d.phase||d.game_status||"Live";
 
-    $("room").textContent=d.room_id||d.game_id||"--";
+    $("room").textContent=
+      d.room_id||d.game_id||"--";
 
-    $("boardGameId").textContent=d.game_id||d.room_id||"--";
+    $("boardGameId").textContent=
+      d.game_id||d.room_id||"--";
 
-    $("boardDerash").textContent=d.derash||d.prize_pool||0;
+    $("boardDerash").textContent=
+      d.derash||d.prize_pool||0;
 
-    $("boardPlayers").textContent=d.players||d.player_count||0;
+    $("boardPlayers").textContent=
+      d.players||d.player_count||0;
 
-    $("boardStake").textContent=d.stake||STAKE;
+    $("boardStake").textContent=
+      d.stake||STAKE;
 
     const numbers=d.called_numbers||d.called||[];
 
     renderCalledNumbers(numbers);
 
+    const roomKey=String(
+      d.room_id||d.game_id||""
+    );
+
+    const phaseKey=String(
+      d.phase||d.game_status||""
+    );
+
+    const deadlineKey=String(
+      d.selection_deadline||""
+    );
+
+    const countdownKey=
+      roomKey+"|"+phaseKey+"|"+deadlineKey;
+
     if(d.selection_deadline){
+
       startSelectionWindow(30,d.selection_deadline);
+
+      lastCountdownKey=countdownKey;
+
     }else if(d.time_left!=null){
-      startSelectionWindow(Number(d.time_left));
+
+      if(countdownKey!==lastCountdownKey){
+
+        startSelectionWindow(Number(d.time_left));
+
+        lastCountdownKey=countdownKey;
+      }
+
     }
 
     if(Array.isArray(d.taken_cartelas)){
-      d.taken_cartelas.forEach(n=>{
-        const el=document.querySelector('[data-cartela="'+n+'"]');
-        if(el && Number(n)!==Number(selectedCartela)){
-          el.classList.add("taken");
+      updateCartelaAvailability(d.taken_cartelas);
+    }
+
+    const myCartela=
+      d.my_cartela||
+      d.cartela||
+      d.cartela_no||
+      null;
+
+    if(myCartela){
+
+      const myNumber=Number(
+        typeof myCartela==="object"
+          ?(myCartela.cartela_no||myCartela.number)
+          :myCartela
+      );
+
+      if(Number.isFinite(myNumber)){
+
+        selectedCartela=myNumber;
+
+        const myButton=document.querySelector(
+          '[data-cartela="'+myNumber+'"]'
+        );
+
+        if(myButton){
+
+          myButton.classList.remove("taken");
+          myButton.classList.add("mine","selected");
+          myButton.disabled=false;
         }
-      });
+
+        $("myCard").textContent="Cartela #"+myNumber;
+        $("claimButton").disabled=false;
+      }
     }
 
     if(d.recent_winners){
@@ -797,6 +1037,7 @@ async function refreshGame(){
     currentRoom=d;
 
   }catch(e){
+
     console.warn("Game status:",e.message);
   }
 }
@@ -831,10 +1072,21 @@ function renderRecentWinners(winners){
 
 function updateBalanceDisplays(){
 
-  $("walletBalance").textContent=money(walletBalance)+" ETB";
-  $("homeBalance").textContent=money(walletBalance)+" ETB";
+  $("walletBalance").textContent=
+    money(walletBalance)+" ETB";
 
-  $("lowBalance").classList.toggle("hidden",walletBalance>=STAKE);
+  $("homeBalance").textContent=
+    money(walletBalance)+" ETB";
+
+  /*
+   This warning is informational only.
+   It does NOT block cartela selection.
+  */
+
+  $("lowBalance").classList.toggle(
+    "hidden",
+    walletBalance>=STAKE
+  );
 }
 
 async function refreshBalance(){
@@ -843,15 +1095,34 @@ async function refreshBalance(){
 
     const d=await api("/api/wallet");
 
-    walletBalance=Number(
-      d.balance!=null?d.balance:
-      d.available_balance||0
-    );
+    const balance=getBalanceFromResponse(d);
 
-    updateBalanceDisplays();
+    /*
+     Do not overwrite the current balance with zero
+     if the server response does not contain a balance.
+    */
+
+    if(balance!==null){
+
+      walletBalance=balance;
+
+      updateBalanceDisplays();
+
+    }else{
+
+      console.warn(
+        "Wallet response did not contain a recognized balance field.",
+        d
+      );
+    }
+
+    return walletBalance;
 
   }catch(e){
-    console.warn("Wallet:",e.message);
+
+    console.warn("Wallet refresh:",e.message);
+
+    return walletBalance;
   }
 }
 
@@ -891,6 +1162,7 @@ $("savePhoneBtn").onclick=async()=>{
     toast("Phone number saved");
 
   }catch(e){
+
     toast(e.message);
   }
 };
@@ -904,15 +1176,23 @@ $("copyTelebirrBtn").onclick=async()=>{
   const number=$("telebirrNumber").textContent.trim();
 
   try{
+
     await navigator.clipboard.writeText(number);
+
     toast("TeleBirr number copied");
+
   }catch(e){
+
     toast(number);
   }
 };
 
 $("openBotBtn").onclick=()=>{
-  window.open("https://t.me/"+BOT_USERNAME,"_blank");
+
+  window.open(
+    "https://t.me/"+BOT_USERNAME,
+    "_blank"
+  );
 };
 
 /* ======================================
@@ -925,11 +1205,15 @@ async function loadHistory(){
 
     const d=await api("/api/game/history");
 
-    const items=Array.isArray(d)?d:
-      (d.history||d.results||[]);
+    const items=Array.isArray(d)
+      ?d
+      :(d.history||d.results||[]);
 
     if(!items.length){
-      $("historyContent").textContent="No game history available.";
+
+      $("historyContent").textContent=
+        "No game history available.";
+
       return;
     }
 
@@ -943,7 +1227,9 @@ async function loadHistory(){
     ).join("");
 
   }catch(e){
-    $("historyContent").textContent="Unable to load history: "+e.message;
+
+    $("historyContent").textContent=
+      "Unable to load history: "+e.message;
   }
 }
 
@@ -970,6 +1256,7 @@ function renderManagerTables(d){
   const phoneByUid={};
 
   Object.keys(phoneMap).forEach(k=>{
+
     if(phoneMap[k]&&phoneMap[k].phone){
       phoneByUid[String(k)]=phoneMap[k].phone;
     }
@@ -985,7 +1272,9 @@ function renderManagerTables(d){
       p.phone||p.phone_number||p.telebirr_phone||""
     );
 
-    if(pid&&phone)phoneByUid[pid]=phone;
+    if(pid&&phone){
+      phoneByUid[pid]=phone;
+    }
   });
 
   $("mPlayersTable").innerHTML=players.length
@@ -995,11 +1284,15 @@ function renderManagerTables(d){
         p.telegram_id||p.user_id||p.uid||p.id||"--"
       );
 
-      const name=p.first_name||p.name||p.username||"Player";
+      const name=
+        p.first_name||p.name||p.username||"Player";
 
       const phone=normalizePhoneValue(
-        p.phone||p.phone_number||
-        p.telebirr_phone||phoneByUid[pid]||"--"
+        p.phone||
+        p.phone_number||
+        p.telebirr_phone||
+        phoneByUid[pid]||
+        "--"
       );
 
       const balance=p.balance!=null?p.balance:0;
@@ -1021,19 +1314,28 @@ function renderManagerTables(d){
         w.telegram_id||w.user_id||w.uid||""
       );
 
-      const name=w.winner_name||
-        w.winner||w.player_name||"Player";
+      const name=
+        w.winner_name||
+        w.winner||
+        w.player_name||
+        "Player";
 
       const cartela=w.cartela_no!=null
-        ?w.cartela_no:(w.cartela||"--");
+        ?w.cartela_no
+        :(w.cartela||"--");
 
       const prize=w.prize!=null
-        ?money(w.prize)+" ETB":
-        (w.derash!=null?money(w.derash)+" ETB":"--");
+        ?money(w.prize)+" ETB"
+        :(w.derash!=null
+          ?money(w.derash)+" ETB"
+          :"--");
 
       const phone=normalizePhoneValue(
-        w.phone||w.phone_number||
-        w.telebirr_phone||phoneByUid[wid]||"--"
+        w.phone||
+        w.phone_number||
+        w.telebirr_phone||
+        phoneByUid[wid]||
+        "--"
       );
 
       const date=w.date||w.created_at||"--";
@@ -1056,14 +1358,19 @@ function renderManagerTables(d){
 
 async function loadManager(){
 
-  managerPin=normalizePinValue($("managerPin").value)||managerPin;
+  managerPin=
+    normalizePinValue($("managerPin").value)||managerPin;
 
   if(!managerPin){
-    $("managerMessage").textContent="Enter your manager PIN first.";
+
+    $("managerMessage").textContent=
+      "Enter your manager PIN first.";
+
     return;
   }
 
-  $("managerMessage").textContent="Loading manager data...";
+  $("managerMessage").textContent=
+    "Loading manager data...";
 
   try{
 
@@ -1085,14 +1392,17 @@ async function loadManager(){
       (Array.isArray(d.winners)?d.winners:[]));
 
     $("mPlayers").textContent=
-      typeof d.players==="number"?d.players:
-      (d.players_count||players.length);
+      typeof d.players==="number"
+        ?d.players
+        :(d.players_count||players.length);
 
-    $("mDeposits").textContent=d.deposit_count||0;
+    $("mDeposits").textContent=
+      d.deposit_count||0;
 
     $("mWinners").textContent=
-      typeof d.winners==="number"?d.winners:
-      (d.winners_count||winners.length);
+      typeof d.winners==="number"
+        ?d.winners
+        :(d.winners_count||winners.length);
 
     $("mTotalDeposits").textContent=
       money(d.total_deposits)+" ETB";
@@ -1101,8 +1411,10 @@ async function loadManager(){
       money(d.total_balance)+" ETB";
 
     $("mRoom").textContent=
-      "Room #"+(d.current_room||d.room_id||"--")+
-      " • "+(d.game_status||"--");
+      "Room #"+
+      (d.current_room||d.room_id||"--")+
+      " • "+
+      (d.game_status||"--");
 
     renderManagerTables(d);
 
@@ -1126,6 +1438,7 @@ $("managerLogoutBtn").onclick=()=>{
 
   managerPin="";
   $("managerPin").value="";
+
   $("managerData").classList.add("hidden");
   $("managerLogin").classList.remove("hidden");
 
@@ -1161,13 +1474,16 @@ $("testSoundButton").onclick=()=>{
     oscillator.start();
 
     setTimeout(()=>{
+
       oscillator.stop();
       context.close();
+
     },400);
 
     toast("Sound test successful");
 
   }catch(e){
+
     toast("Sound unavailable");
   }
 };
@@ -1176,15 +1492,24 @@ $("testSoundButton").onclick=()=>{
    PLAY BUTTON
 ====================================== */
 
-$("playButton").onclick=()=>{
+/*
+ The Play button only opens the game selection area.
+ It does not make a wallet decision.
+ The server checks the balance when a cartela is selected.
+*/
 
-  if(walletBalance<STAKE){
-    showPage("deposit");
-    toast("Please deposit at least 10 ETB");
-    return;
-  }
+$("playButton").onclick=async()=>{
 
-  toast("Select an available cartela to play");
+  await refreshBalance();
+
+  const grid=$("cartelaGrid");
+
+  grid.scrollIntoView({
+    behavior:"smooth",
+    block:"center"
+  });
+
+  toast("Select an available cartela to play.");
 };
 
 /* ======================================
@@ -1194,7 +1519,9 @@ $("playButton").onclick=()=>{
 $("claimButton").onclick=async()=>{
 
   if(!selectedCartela){
+
     toast("Select a cartela first");
+
     return;
   }
 
@@ -1213,6 +1540,7 @@ $("claimButton").onclick=async()=>{
     await refreshGame();
 
   }catch(e){
+
     toast(e.message);
   }
 };
@@ -1226,16 +1554,17 @@ function initialize(){
   buildCartelaGrid();
   buildNumberBoard();
 
+  $("phase").textContent="Ready";
+
   refreshBalance();
   refreshGame();
 
   pollingTimer=setInterval(()=>{
+
     refreshGame();
     refreshBalance();
-  },3000);
 
-  $("phase").textContent="Live";
-  startSelectionWindow(30);
+  },3000);
 }
 
 initialize();
