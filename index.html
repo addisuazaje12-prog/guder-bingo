@@ -262,7 +262,7 @@ var API=isBackendHost?'':RENDER_API;
 var AUDIO_BASE=RENDER_API+'/bingo_amharic_audio/';
 var BOT='https://t.me/guderbingo_bot';
 var TELEBIRR_NUMBER='0913706670';
-var MIN_STAKE=10,SELECTION_WINDOW_SEC=30,PHONE_STORAGE_KEY='guder_bingo_phones_v1';
+var MIN_STAKE=10,SELECTION_WINDOW_SEC=30;
 
 var game={},walletBalance=0,managerPin='',audioUnlocked=false;
 var selectedCartelaNo=0,optimisticCartela=null;
@@ -288,6 +288,7 @@ return uid==='self'?path:(path+(path.indexOf('?')===-1?'?':'&')+'uid='+encodeURI
 }
 function headers(){
 var h={'Content-Type':'application/json'};
+if(tg&&tg.initData)h['X-Telegram-Init-Data']=tg.initData;
 var uid=getUid();if(uid!=='self')h['X-Telegram-User-Id']=uid;
 if(managerPin){h['X-Manager-PIN']=managerPin;h['Authorization']='Bearer '+managerPin;}
 return h;
