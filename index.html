@@ -260,6 +260,10 @@ b.textContent=msg;b.classList.remove('hidden','good','bad');
 b.classList.add(isBad?'bad':'good');
 }
 
+window.addEventListener('error',function(e){
+showBanner('JS Error: '+(e.message||e),true);
+});
+
 var tg=(window.Telegram&&window.Telegram.WebApp)?window.Telegram.WebApp:null;
 if(tg){try{tg.ready();tg.expand();}catch(e){}}
 
