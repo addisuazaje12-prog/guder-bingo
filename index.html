@@ -456,7 +456,10 @@ let countdownTimer = null;
 let pollingTimer = null;
 let currentRoom = null;
 let cachedManagerOverview = null;
-let lastCountdownKey = "";
+
+/* Countdown state: one timer session per room and selection phase. */
+let countdownSessionKey = "";
+let countdownExpired = false;
 
 /* ======================================
    BASIC HELPERS
@@ -704,15 +707,6 @@ function updateCartelaAvailability(taken){
    CARTELA SELECTION
 ====================================== */
 
-/*
- IMPORTANT:
- Do not block selection using walletBalance here.
- The browser balance may be outdated after a deposit.
-
- The backend must check the real wallet balance,
- game room, cartela availability and stake.
-*/
-
 async function selectCartela(number,button){
 
   if(!userId && !(tg && tg.initData)){
@@ -859,42 +853,83 @@ function renderCalledNumbers(numbers){
 }
 
 /* ======================================
-   CONTINUOUS COUNTDOWN
+   CONTINUOUS 30-SECOND COUNTDOWN
 ====================================== */
 
-function startSelectionWindow(seconds=30,serverDeadline=null){
+/*
+  Converts server deadlines into JavaScript milliseconds.
 
-  let newDeadline;
+  Supported formats:
+  - Unix seconds
+  - Unix milliseconds
+  - ISO date strings
+*/
 
-  if(serverDeadline!==null && serverDeadline!==undefined){
+function parseServerDeadline(value){
 
-    const parsed=Number(serverDeadline);
-
-    newDeadline=parsed>1000000000000
-      ?parsed
-      :parsed*1000;
-
-  }else{
-
-    newDeadline=Date.now()+Number(seconds)*1000;
+  if(value===null || value===undefined || value===""){
+    return null;
   }
 
-  /*
-   If the server keeps returning the same deadline,
-   do not restart the timer.
-  */
+  if(typeof value==="string" && isNaN(Number(value))){
+    const dateValue=Date.parse(value);
+
+    return Number.isFinite(dateValue)
+      ?dateValue
+      :null;
+  }
+
+  const number=Number(value);
+
+  if(!Number.isFinite(number)){
+    return null;
+  }
+
+  return number>1000000000000
+    ?number
+    :number*1000;
+}
+
+/*
+  Starts the countdown only once for a particular
+  room and selection phase.
+
+  Three-second game polling will not restart it.
+*/
+
+function startSelectionWindow(
+  seconds=30,
+  serverDeadline=null,
+  sessionKey="default"
+){
 
   if(
-    selectionDeadline===newDeadline &&
-    countdownTimer
+    countdownSessionKey===sessionKey &&
+    (countdownTimer || countdownExpired)
   ){
     return;
   }
 
-  selectionDeadline=newDeadline;
+  const parsedDeadline=parseServerDeadline(serverDeadline);
+
+  if(parsedDeadline!==null){
+
+    selectionDeadline=parsedDeadline;
+
+  }else{
+
+    const duration=Number(seconds);
+
+    selectionDeadline=Date.now()+
+      Math.max(0,Number.isFinite(duration)?duration:30)*1000;
+  }
+
+  countdownSessionKey=sessionKey;
+  countdownExpired=false;
 
   if(countdownTimer){
     clearInterval(countdownTimer);
+    countdownTimer=null;
   }
 
   function updateCountdown(){
@@ -909,16 +944,112 @@ function startSelectionWindow(seconds=30,serverDeadline=null){
 
     if(remaining<=0){
 
+      $("countdown").textContent="0";
+      $("timeLeft").textContent="0 sec";
       $("phase").textContent="Preparing";
 
-      clearInterval(countdownTimer);
-      countdownTimer=null;
+      countdownExpired=true;
+
+      if(countdownTimer){
+        clearInterval(countdownTimer);
+        countdownTimer=null;
+      }
     }
   }
 
   updateCountdown();
 
-  countdownTimer=setInterval(updateCountdown,200);
+  if(!countdownExpired){
+    countdownTimer=setInterval(updateCountdown,200);
+  }
+}
+
+/*
+  Stops the current selection countdown when the
+  server reports that selection is no longer active.
+*/
+
+function stopSelectionWindow(){
+
+  if(countdownTimer){
+    clearInterval(countdownTimer);
+    countdownTimer=null;
+  }
+
+  selectionDeadline=0;
+  countdownSessionKey="";
+  countdownExpired=false;
+
+  $("countdown").textContent="0";
+  $("timeLeft").textContent="0 sec";
+}
+
+/*
+  Determines whether the server is currently reporting
+  a cartela-selection period.
+*/
+
+function syncSelectionCountdown(d){
+
+  const phaseText=String(
+    d.phase||d.game_status||""
+  ).toLowerCase();
+
+  const hasDeadline=
+    d.selection_deadline!==null &&
+    d.selection_deadline!==undefined &&
+    d.selection_deadline!=="";
+
+  const hasTimeLeft=
+    d.time_left!==null &&
+    d.time_left!==undefined &&
+    d.time_left!=="";
+
+  const isClearlyNotSelection=
+    /playing|calling|drawing|finished|completed|winner|result|ended/.test(phaseText);
+
+  const isSelectionPhase=
+    /selection|selecting|registration|register|cartela|waiting/.test(phaseText);
+
+  /*
+    A deadline or time_left from the server is also
+    sufficient evidence that a countdown is active,
+    unless the game is already in a later phase.
+  */
+
+  const active=
+    !isClearlyNotSelection &&
+    (
+      isSelectionPhase ||
+      hasDeadline ||
+      hasTimeLeft
+    );
+
+  if(!active){
+
+    stopSelectionWindow();
+    return;
+  }
+
+  const roomKey=String(
+    d.room_id||d.game_id||"no-room"
+  );
+
+  const phaseKey=String(
+    d.phase||d.game_status||"selection"
+  );
+
+  const sessionKey=roomKey+"|"+phaseKey;
+
+  const duration=hasTimeLeft
+    ?Math.max(0,Number(d.time_left))
+    :30;
+
+  startSelectionWindow(
+    Number.isFinite(duration)?duration:30,
+    hasDeadline?d.selection_deadline:null,
+    sessionKey
+  );
 }
 
 /* ======================================
@@ -960,37 +1091,15 @@ async function refreshGame(){
 
     renderCalledNumbers(numbers);
 
-    const roomKey=String(
-      d.room_id||d.game_id||""
-    );
+    /*
+      This is the only place that synchronizes the
+      countdown with the server.
 
-    const phaseKey=String(
-      d.phase||d.game_status||""
-    );
+      It does not restart the same room/phase timer
+      during the regular three-second refresh.
+    */
 
-    const deadlineKey=String(
-      d.selection_deadline||""
-    );
-
-    const countdownKey=
-      roomKey+"|"+phaseKey+"|"+deadlineKey;
-
-    if(d.selection_deadline){
-
-      startSelectionWindow(30,d.selection_deadline);
-
-      lastCountdownKey=countdownKey;
-
-    }else if(d.time_left!=null){
-
-      if(countdownKey!==lastCountdownKey){
-
-        startSelectionWindow(Number(d.time_left));
-
-        lastCountdownKey=countdownKey;
-      }
-
-    }
+    syncSelectionCountdown(d);
 
     if(Array.isArray(d.taken_cartelas)){
       updateCartelaAvailability(d.taken_cartelas);
@@ -1078,11 +1187,6 @@ function updateBalanceDisplays(){
   $("homeBalance").textContent=
     money(walletBalance)+" ETB";
 
-  /*
-   This warning is informational only.
-   It does NOT block cartela selection.
-  */
-
   $("lowBalance").classList.toggle(
     "hidden",
     walletBalance>=STAKE
@@ -1096,11 +1200,6 @@ async function refreshBalance(){
     const d=await api("/api/wallet");
 
     const balance=getBalanceFromResponse(d);
-
-    /*
-     Do not overwrite the current balance with zero
-     if the server response does not contain a balance.
-    */
 
     if(balance!==null){
 
@@ -1492,12 +1591,6 @@ $("testSoundButton").onclick=()=>{
    PLAY BUTTON
 ====================================== */
 
-/*
- The Play button only opens the game selection area.
- It does not make a wallet decision.
- The server checks the balance when a cartela is selected.
-*/
-
 $("playButton").onclick=async()=>{
 
   await refreshBalance();
@@ -1555,9 +1648,17 @@ function initialize(){
   buildNumberBoard();
 
   $("phase").textContent="Ready";
+  $("countdown").textContent="30";
+  $("timeLeft").textContent="30 sec";
 
   refreshBalance();
   refreshGame();
+
+  /*
+    Refresh game data every three seconds.
+    The countdown itself runs independently every 200ms.
+    The refresh will not reset the same selection timer.
+  */
 
   pollingTimer=setInterval(()=>{
 
