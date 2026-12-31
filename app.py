@@ -14,6 +14,7 @@ from urllib.parse import parse_qsl
 from flask import Flask, abort, jsonify, request, send_from_directory
 from flask_cors import CORS
 
+
 # ============================================================
 # CONFIGURATION
 # ============================================================
@@ -28,28 +29,24 @@ DB_PATH = os.environ.get(
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 BOT_API_SECRET = os.environ.get("BOT_API_SECRET", "").strip()
 
-APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
-
-ADMIN_PIN = os.environ.get(
-    "ADMIN_PIN",
-    "191919",
-).strip()
+ADMIN_PIN = os.environ.get("ADMIN_PIN", "191919").strip()
 
 PAYMENT_PHONE = os.environ.get(
-    "TELEBIRR_NUMBER",
-    "0913706670",
+    "TELEBIRR_NUMBER", "0913706670"
 ).strip()
 
+# Safer default: receipts require manager review.
 AUTO_CREDIT_RECEIPTS = os.environ.get(
-    "AUTO_CREDIT_RECEIPTS",
-    "true",
+    "AUTO_CREDIT_RECEIPTS", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
 
 MIN_DEPOSIT = float(os.environ.get("MIN_DEPOSIT_ETB", "1"))
 MAX_DEPOSIT = float(os.environ.get("MAX_DEPOSIT_ETB", "100000"))
 
 CARTELA_STAKE = float(os.environ.get("CARTELA_STAKE_ETB", "10"))
-MIN_PLAY_BALANCE = float(os.environ.get("MIN_PLAY_BALANCE_ETB", str(CARTELA_STAKE)))
+MIN_PLAY_BALANCE = float(
+    os.environ.get("MIN_PLAY_BALANCE_ETB", str(CARTELA_STAKE))
+)
 
 MAX_CARTELAS = 800
 
@@ -115,12 +112,17 @@ def db_read():
 
 
 def table_columns(conn, table):
-    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+    return {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})")
+    }
 
 
 def add_column_if_missing(conn, table, column, definition):
     if column not in table_columns(conn, table):
-        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        conn.execute(
+            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+        )
 
 
 def row_get(row, key, default=None):
@@ -134,10 +136,13 @@ def row_get(row, key, default=None):
 
 def normalize_phone(raw):
     digits = re.sub(r"\D", "", str(raw or ""))
+
     if digits.startswith("251") and len(digits) == 12:
         return "0" + digits[3:]
+
     if digits.startswith("9") and len(digits) == 9:
         return "0" + digits
+
     return digits
 
 
@@ -145,6 +150,7 @@ def init_db():
     os.makedirs(os.path.dirname(DB_PATH) or ".", exist_ok=True)
 
     with db_transaction() as conn:
+
         statements = [
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -231,20 +237,34 @@ def init_db():
             )
             """,
         ]
+
         for sql in statements:
             conn.execute(sql)
 
-        add_column_if_missing(conn, "game_rooms", "prize_amount", "REAL NOT NULL DEFAULT 0")
-        add_column_if_missing(conn, "game_results", "prize_amount", "REAL NOT NULL DEFAULT 0")
-        add_column_if_missing(conn, "users", "phone_number", "TEXT NOT NULL DEFAULT ''")
+        add_column_if_missing(
+            conn, "game_rooms", "prize_amount",
+            "REAL NOT NULL DEFAULT 0"
+        )
+        add_column_if_missing(
+            conn, "game_results", "prize_amount",
+            "REAL NOT NULL DEFAULT 0"
+        )
+        add_column_if_missing(
+            conn, "users", "phone_number",
+            "TEXT NOT NULL DEFAULT ''"
+        )
 
         latest = conn.execute(
-            "SELECT room_id, status FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+            "SELECT room_id FROM game_rooms ORDER BY room_id DESC LIMIT 1"
         ).fetchone()
+
         if not latest:
             conn.execute(
-                "INSERT INTO game_rooms(status, selection_ends_at) VALUES('OPEN', ?)",
-                (int(time.time()) + SELECTION_SECONDS,),
+                """
+                INSERT INTO game_rooms(status, selection_ends_at)
+                VALUES('OPEN', ?)
+                """,
+                (int(time.time()) + SELECTION_SECONDS,)
             )
 
 
@@ -261,48 +281,95 @@ except Exception:
 def verify_telegram_init_data(init_data):
     if not BOT_TOKEN or not init_data:
         return None
+
     try:
         values = dict(parse_qsl(init_data, keep_blank_values=True))
         received_hash = values.pop("hash", None)
+
         if not received_hash:
             return None
+
         auth_date = int(values.get("auth_date", "0"))
         now = int(time.time())
+
         if auth_date <= 0 or now - auth_date > 86400 or auth_date - now > 60:
             return None
-        check_string = "\n".join(f"{k}={v}" for k, v in sorted(values.items()))
-        secret = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
-        expected = hmac.new(secret, check_string.encode(), hashlib.sha256).hexdigest()
+
+        check_string = "\n".join(
+            f"{k}={v}" for k, v in sorted(values.items())
+        )
+
+        secret = hmac.new(
+            b"WebAppData",
+            BOT_TOKEN.encode(),
+            hashlib.sha256
+        ).digest()
+
+        expected = hmac.new(
+            secret,
+            check_string.encode(),
+            hashlib.sha256
+        ).hexdigest()
+
         if not hmac.compare_digest(expected, received_hash):
             return None
+
         tg_user = json.loads(values.get("user", "{}"))
+
         return tg_user if tg_user.get("id") else None
+
     except Exception:
         log.exception("Telegram authentication failed")
         return None
 
 
-def get_or_create_user(conn, telegram_id, first_name="", username="", phone_number=""):
+def get_or_create_user(
+    conn, telegram_id, first_name="", username="", phone_number=""
+):
     tid = str(telegram_id).strip()
     clean_phone = normalize_phone(phone_number)
+
     conn.execute(
         """
-        INSERT INTO users(telegram_id, first_name, username, phone_number)
+        INSERT INTO users(
+            telegram_id, first_name, username, phone_number
+        )
         VALUES(?, ?, ?, ?)
         ON CONFLICT(telegram_id) DO UPDATE SET
-            first_name=CASE WHEN excluded.first_name != '' THEN excluded.first_name ELSE users.first_name END,
-            username=CASE WHEN excluded.username != '' THEN excluded.username ELSE users.username END,
-            phone_number=CASE WHEN excluded.phone_number != '' THEN excluded.phone_number ELSE users.phone_number END
+            first_name=CASE
+                WHEN excluded.first_name != ''
+                THEN excluded.first_name
+                ELSE users.first_name
+            END,
+            username=CASE
+                WHEN excluded.username != ''
+                THEN excluded.username
+                ELSE users.username
+            END,
+            phone_number=CASE
+                WHEN excluded.phone_number != ''
+                THEN excluded.phone_number
+                ELSE users.phone_number
+            END
         """,
-        (tid, str(first_name)[:100], str(username)[:100], clean_phone),
+        (tid, str(first_name)[:100], str(username)[:100], clean_phone)
     )
-    row = conn.execute("SELECT * FROM users WHERE telegram_id=?", (tid,)).fetchone()
+
+    row = conn.execute(
+        "SELECT * FROM users WHERE telegram_id=?",
+        (tid,)
+    ).fetchone()
+
     return dict(row)
 
 
 def authenticated_user():
     data = request.get_json(silent=True) or {}
-    tg_user = verify_telegram_init_data(request.headers.get("X-Telegram-Init-Data", ""))
+
+    tg_user = verify_telegram_init_data(
+        request.headers.get("X-Telegram-Init-Data", "")
+    )
+
     if not tg_user:
         fallback_id = (
             request.headers.get("X-Telegram-User-Id")
@@ -311,87 +378,139 @@ def authenticated_user():
             or request.args.get("telegram_id")
             or str(data.get("uid") or data.get("telegram_id") or "")
         ).strip()
+
         if fallback_id.isdigit():
             tg_user = {
                 "id": int(fallback_id),
-                "first_name": str(data.get("player_name") or data.get("first_name") or "Player")[:100],
+                "first_name": str(
+                    data.get("player_name")
+                    or data.get("first_name")
+                    or "Player"
+                )[:100],
                 "username": str(data.get("username") or "")[:100],
             }
+
     if not tg_user:
         return None
-    phone = normalize_phone(data.get("phone") or data.get("phone_number") or "")
+
+    phone = normalize_phone(
+        data.get("phone") or data.get("phone_number") or ""
+    )
+
     with db_transaction() as conn:
         return get_or_create_user(
             conn,
             tg_user["id"],
             tg_user.get("first_name", ""),
             tg_user.get("username", ""),
-            phone_number=phone,
+            phone
         )
 
 
 def require_user():
     user = authenticated_user()
+
     if not user:
         return None, (
             jsonify(
                 success=False,
                 status="error",
-                error="Telegram authentication failed. Open this game from the Telegram bot.",
-                error_am="የቴሌግራም ማረጋገጫ አልተሳካም። ጨዋታውን ከቴሌግራም ቦት ይክፈቱ።",
+                error="Telegram authentication failed. Open this game from Telegram.",
+                error_am="የቴሌግራም ማረጋገጫ አልተሳካም።"
             ),
-            401,
+            401
         )
+
     return user, None
 
 
 def require_admin():
-    pin = (request.headers.get("X-Manager-PIN") or request.args.get("pin") or "").strip()
+    pin = (
+        request.headers.get("X-Manager-PIN")
+        or request.args.get("pin")
+        or ""
+    ).strip()
+
     if not ADMIN_PIN:
-        return jsonify(success=False, error="Manager PIN is not configured."), 503
+        return jsonify(
+            success=False,
+            error="Manager PIN is not configured."
+        ), 503
+
     if not hmac.compare_digest(pin, ADMIN_PIN):
-        return jsonify(success=False, error="Invalid manager PIN."), 403
+        return jsonify(
+            success=False,
+            error="Invalid manager PIN."
+        ), 403
+
     return None
 
 
 # ============================================================
-# WALLET HELPERS
+# WALLET
 # ============================================================
 
 def balance_for(conn, user_id):
     row = conn.execute(
-        "SELECT COALESCE(SUM(amount), 0) AS balance FROM ledger_transactions WHERE user_id=?",
-        (user_id,),
+        """
+        SELECT COALESCE(SUM(amount), 0) AS balance
+        FROM ledger_transactions
+        WHERE user_id=?
+        """,
+        (user_id,)
     ).fetchone()
+
     return round(float(row["balance"]), 2)
 
 
 def add_ledger_entry(conn, user_id, amount, txn_type, reference):
     reference_id = f"{txn_type}_{reference}"
+
     conn.execute(
         """
-        INSERT INTO ledger_transactions(txn_id, user_id, amount, txn_type, reference_id)
+        INSERT INTO ledger_transactions(
+            txn_id, user_id, amount, txn_type, reference_id
+        )
         VALUES(?, ?, ?, ?, ?)
         """,
-        (f"{txn_type}_{reference}_{time.time_ns()}", user_id, round(float(amount), 2), txn_type, reference_id),
+        (
+            f"{txn_type}_{reference}_{time.time_ns()}",
+            user_id,
+            round(float(amount), 2),
+            txn_type,
+            reference_id
+        )
     )
 
 
 # ============================================================
-# BINGO CARTELA AND WINNING HELPERS
+# BINGO HELPERS
 # ============================================================
 
 def generate_cartela(room_id, cartela_no):
     rng = random.Random(f"{room_id}-{cartela_no}-GUDER")
-    columns = [sorted(rng.sample(list(BINGO_RANGES[letter]), 5)) for letter in "BINGO"]
-    matrix = [[columns[col][row] for col in range(5)] for row in range(5)]
+
+    columns = [
+        sorted(rng.sample(list(BINGO_RANGES[letter]), 5))
+        for letter in "BINGO"
+    ]
+
+    matrix = [
+        [columns[col][row] for col in range(5)]
+        for row in range(5)
+    ]
+
     matrix[2][2] = "FREE"
+
     return matrix
 
 
 def _cell_marked(value, called_set):
-    if isinstance(value, str) and value.strip().upper() in ("FREE", "★", "*"):
+    if isinstance(value, str) and value.strip().upper() in (
+        "FREE", "★", "*"
+    ):
         return True
+
     try:
         return int(value) in called_set
     except (ValueError, TypeError):
@@ -401,20 +520,43 @@ def _cell_marked(value, called_set):
 def winning_patterns(matrix, called):
     if not isinstance(matrix, list) or len(matrix) != 5:
         return []
+
     if any(not isinstance(row, list) or len(row) != 5 for row in matrix):
         return []
-    called_set = {int(n) for n in (called or []) if str(n).lstrip("-").isdigit()}
+
+    called_set = {
+        int(n) for n in (called or [])
+        if str(n).lstrip("-").isdigit()
+    }
+
     patterns = []
+
     for r in range(5):
-        if all(_cell_marked(matrix[r][c], called_set) for c in range(5)):
+        if all(
+            _cell_marked(matrix[r][c], called_set)
+            for c in range(5)
+        ):
             patterns.append(f"horizontal_row_{r + 1}")
+
     for c in range(5):
-        if all(_cell_marked(matrix[r][c], called_set) for r in range(5)):
+        if all(
+            _cell_marked(matrix[r][c], called_set)
+            for r in range(5)
+        ):
             patterns.append(f"vertical_col_{c + 1}")
-    if all(_cell_marked(matrix[i][i], called_set) for i in range(5)):
+
+    if all(
+        _cell_marked(matrix[i][i], called_set)
+        for i in range(5)
+    ):
         patterns.append("diagonal_main")
-    if all(_cell_marked(matrix[i][4 - i], called_set) for i in range(5)):
+
+    if all(
+        _cell_marked(matrix[i][4 - i], called_set)
+        for i in range(5)
+    ):
         patterns.append("diagonal_anti")
+
     return patterns
 
 
@@ -422,33 +564,66 @@ def has_winning_line(matrix, called):
     return bool(winning_patterns(matrix, called))
 
 
+# ============================================================
+# GAME ROOM MANAGEMENT
+# ============================================================
+
 def create_next_room(conn):
     conn.execute(
-        "INSERT INTO game_rooms(status, selection_ends_at) VALUES('OPEN', ?)",
-        (int(time.time()) + SELECTION_SECONDS,),
+        """
+        INSERT INTO game_rooms(status, selection_ends_at)
+        VALUES('OPEN', ?)
+        """,
+        (int(time.time()) + SELECTION_SECONDS,)
     )
 
 
 def ensure_open_selection_window(conn):
     now = int(time.time())
+
     room = conn.execute(
         """
         SELECT * FROM game_rooms
-        WHERE status IN ('OPEN', 'REGISTRATION', 'PREPARATION', 'PLAYING')
+        WHERE status IN (
+            'OPEN', 'REGISTRATION', 'PREPARATION', 'PLAYING'
+        )
         ORDER BY room_id DESC LIMIT 1
         """
     ).fetchone()
+
     if not room:
         create_next_room(conn)
-        return conn.execute("SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1").fetchone()
+
+        return conn.execute(
+            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        ).fetchone()
+
     if room["status"] in ("OPEN", "REGISTRATION"):
         end_ts = int(row_get(room, "selection_ends_at") or 0)
+
         if end_ts <= now:
-            conn.execute(
-                "UPDATE game_rooms SET status='OPEN', selection_ends_at=? WHERE room_id=?",
-                (now + SELECTION_SECONDS, room["room_id"]),
-            )
-            room = conn.execute("SELECT * FROM game_rooms WHERE room_id=?", (room["room_id"],)).fetchone()
+            count = conn.execute(
+                "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
+                (room["room_id"],)
+            ).fetchone()["n"]
+
+            if count == 0:
+                new_end = now + SELECTION_SECONDS
+
+                conn.execute(
+                    """
+                    UPDATE game_rooms
+                    SET selection_ends_at=?
+                    WHERE room_id=?
+                    """,
+                    (new_end, room["room_id"])
+                )
+
+                room = conn.execute(
+                    "SELECT * FROM game_rooms WHERE room_id=?",
+                    (room["room_id"],)
+                ).fetchone()
+
     return room
 
 
@@ -458,82 +633,151 @@ def ensure_open_selection_window(conn):
 
 def game_engine_once():
     now = int(time.time())
+
     with db_transaction() as conn:
+
         room = conn.execute(
             """
             SELECT * FROM game_rooms
-            WHERE status IN ('OPEN', 'REGISTRATION', 'PREPARATION', 'PLAYING')
+            WHERE status IN (
+                'OPEN', 'REGISTRATION', 'PREPARATION', 'PLAYING'
+            )
             ORDER BY room_id DESC LIMIT 1
             """
         ).fetchone()
 
         if not room:
-            latest = conn.execute("SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1").fetchone()
+            latest = conn.execute(
+                "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+            ).fetchone()
+
             if not latest:
                 create_next_room(conn)
                 return
+
             if latest["status"] in ("COMPLETED", "CANCELLED"):
                 completed = conn.execute(
-                    "SELECT strftime('%s', completed_at) AS t FROM game_rooms WHERE room_id=?",
-                    (latest["room_id"],),
+                    """
+                    SELECT strftime('%s', completed_at) AS t
+                    FROM game_rooms WHERE room_id=?
+                    """,
+                    (latest["room_id"],)
                 ).fetchone()
-                if completed and completed["t"] and now - int(completed["t"]) >= WINNER_SECONDS:
+
+                if (
+                    completed
+                    and completed["t"]
+                    and now - int(completed["t"]) >= WINNER_SECONDS
+                ):
                     create_next_room(conn)
+
             return
 
         rid = room["room_id"]
         status = room["status"]
 
         if status in ("OPEN", "REGISTRATION"):
+
             end = row_get(room, "selection_ends_at")
+
             if not end:
                 conn.execute(
-                    "UPDATE game_rooms SET selection_ends_at=? WHERE room_id=?",
-                    (now + SELECTION_SECONDS, rid),
+                    """
+                    UPDATE game_rooms
+                    SET selection_ends_at=?
+                    WHERE room_id=?
+                    """,
+                    (now + SELECTION_SECONDS, rid)
                 )
+
             elif now >= int(end):
+
                 count = conn.execute(
-                    "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
-                    (rid,),
+                    """
+                    SELECT COUNT(*) AS n
+                    FROM cartelas WHERE room_id=?
+                    """,
+                    (rid,)
                 ).fetchone()["n"]
+
                 if count == 0:
                     conn.execute(
-                        "UPDATE game_rooms SET selection_ends_at=? WHERE room_id=?",
-                        (now + SELECTION_SECONDS, rid),
+                        """
+                        UPDATE game_rooms
+                        SET selection_ends_at=?
+                        WHERE room_id=?
+                        """,
+                        (now + SELECTION_SECONDS, rid)
                     )
                 else:
                     conn.execute(
-                        "UPDATE game_rooms SET status='PREPARATION', preparation_ends_at=? WHERE room_id=?",
-                        (now + PREPARATION_SECONDS, rid),
+                        """
+                        UPDATE game_rooms
+                        SET status='PREPARATION',
+                            preparation_ends_at=?
+                        WHERE room_id=?
+                        """,
+                        (now + PREPARATION_SECONDS, rid)
                     )
 
         elif status == "PREPARATION":
+
             prep_end = row_get(room, "preparation_ends_at")
+
             if prep_end and now >= int(prep_end):
-                conn.execute("UPDATE game_rooms SET status='PLAYING' WHERE room_id=?", (rid,))
+                conn.execute(
+                    "UPDATE game_rooms SET status='PLAYING' WHERE room_id=?",
+                    (rid,)
+                )
 
         elif status == "PLAYING":
+
             last = conn.execute(
-                "SELECT strftime('%s', called_at) AS t FROM called_numbers WHERE room_id=? ORDER BY call_id DESC LIMIT 1",
-                (rid,),
+                """
+                SELECT strftime('%s', called_at) AS t
+                FROM called_numbers
+                WHERE room_id=?
+                ORDER BY call_id DESC LIMIT 1
+                """,
+                (rid,)
             ).fetchone()
+
             last_time = int(last["t"]) if last and last["t"] else 0
+
             if now - last_time >= NUMBER_CALL_INTERVAL:
+
                 called = {
                     row["number"]
-                    for row in conn.execute("SELECT number FROM called_numbers WHERE room_id=?", (rid,)).fetchall()
+                    for row in conn.execute(
+                        "SELECT number FROM called_numbers WHERE room_id=?",
+                        (rid,)
+                    ).fetchall()
                 }
-                remaining = [n for n in range(1, 76) if n not in called]
+
+                remaining = [
+                    n for n in range(1, 76)
+                    if n not in called
+                ]
+
                 if remaining:
                     number = random.choice(remaining)
+
                     conn.execute(
-                        "INSERT INTO called_numbers(room_id, number) VALUES(?, ?)",
-                        (rid, number),
+                        """
+                        INSERT INTO called_numbers(room_id, number)
+                        VALUES(?, ?)
+                        """,
+                        (rid, number)
                     )
                 else:
                     conn.execute(
-                        "UPDATE game_rooms SET status='COMPLETED', completed_at=CURRENT_TIMESTAMP WHERE room_id=?",
-                        (rid,),
+                        """
+                        UPDATE game_rooms
+                        SET status='COMPLETED',
+                            completed_at=CURRENT_TIMESTAMP
+                        WHERE room_id=?
+                        """,
+                        (rid,)
                     )
 
 
@@ -543,9 +787,11 @@ _engine_lock = threading.Lock()
 
 def start_game_engine():
     global _engine_started
+
     with _engine_lock:
         if _engine_started:
             return
+
         _engine_started = True
 
     def loop():
@@ -554,9 +800,14 @@ def start_game_engine():
                 game_engine_once()
             except Exception:
                 log.exception("Game engine error")
+
             time.sleep(1)
 
-    threading.Thread(target=loop, daemon=True, name="guder-game-engine").start()
+    threading.Thread(
+        target=loop,
+        daemon=True,
+        name="guder-game-engine"
+    ).start()
 
 
 @app.before_request
@@ -565,7 +816,7 @@ def ensure_engine_started():
 
 
 # ============================================================
-# WEBSITE, AUDIO, HEALTH AND CONFIGURATION
+# WEBSITE, AUDIO AND HEALTH
 # ============================================================
 
 @app.get("/")
@@ -578,29 +829,58 @@ def health():
     try:
         with db_read() as conn:
             conn.execute("SELECT 1")
-        return jsonify(status="ok", service="Guder Bingo API", database="connected")
+
+        return jsonify(
+            status="ok",
+            service="Guder Bingo API",
+            database="connected"
+        )
+
     except Exception:
         log.exception("Health check failed")
-        return jsonify(status="error", service="Guder Bingo API", database="error"), 500
+
+        return jsonify(
+            status="error",
+            service="Guder Bingo API",
+            database="error"
+        ), 500
 
 
 @app.get("/bingo_amharic_audio/<path:filename>")
 def amharic_audio(filename):
     directory = os.path.join(BASE_DIR, "bingo_amharic_audio")
+
     if not os.path.isdir(directory):
         abort(404)
-    response = send_from_directory(directory, filename, conditional=True)
+
+    response = send_from_directory(
+        directory, filename, conditional=True
+    )
+
     response.headers["Cache-Control"] = "public, max-age=3600"
+
     return response
 
 
 @app.get("/audio/<path:filename>")
 def audio_alias(filename):
-    folders = ("bingo_amharic_audio", "audio", os.path.join("static", "audio"))
+    folders = (
+        "bingo_amharic_audio",
+        "audio",
+        os.path.join("static", "audio")
+    )
+
     for folder in folders:
         directory = os.path.join(BASE_DIR, folder)
-        if os.path.isdir(directory) and os.path.isfile(os.path.join(directory, filename)):
-            return send_from_directory(directory, filename, conditional=True)
+
+        if (
+            os.path.isdir(directory)
+            and os.path.isfile(os.path.join(directory, filename))
+        ):
+            return send_from_directory(
+                directory, filename, conditional=True
+            )
+
     abort(404)
 
 
@@ -619,10 +899,16 @@ def config():
         preparation_seconds=PREPARATION_SECONDS,
         winner_seconds=WINNER_SECONDS,
         number_call_interval=NUMBER_CALL_INTERVAL,
-        deposit_verification="AUTO_CREDIT_ON_RECEIPT" if AUTO_CREDIT_RECEIPTS else "PROVISIONAL_ADMIN_REVIEW",
-        deposit_credit="IMMEDIATE" if AUTO_CREDIT_RECEIPTS else "ON_APPROVAL",
+        deposit_verification=(
+            "AUTO_CREDIT_ON_RECEIPT"
+            if AUTO_CREDIT_RECEIPTS
+            else "PROVISIONAL_ADMIN_REVIEW"
+        ),
+        deposit_credit=(
+            "IMMEDIATE" if AUTO_CREDIT_RECEIPTS else "ON_APPROVAL"
+        ),
         chapa_enabled=False,
-        manager_pin_required=True,
+        manager_pin_required=True
     )
 
 
@@ -632,30 +918,59 @@ def finder_track():
 
 
 # ============================================================
-# PLAYER PROFILE & WALLET
+# PLAYER PHONE NUMBER
+# BOTH ROUTES ARE SUPPORTED FOR FRONTEND COMPATIBILITY
 # ============================================================
 
 @app.post("/api/profile/phone")
+@app.post("/api/user/phone")
 def update_phone():
     user, error = require_user()
+
     if error:
         return error
-    data = request.get_json(silent=True) or {}
-    phone = normalize_phone(data.get("phone") or data.get("phone_number") or "")
-    if not re.fullmatch(r"0?[0-9]{9,14}", phone):
-        return jsonify(success=False, error="Enter a valid phone number."), 400
-    with db_transaction() as conn:
-        conn.execute("UPDATE users SET phone_number=? WHERE user_id=?", (phone, user["user_id"]))
-    return jsonify(success=True, phone=phone, message="Phone number saved.")
 
+    data = request.get_json(silent=True) or {}
+
+    phone = normalize_phone(
+        data.get("phone") or data.get("phone_number") or ""
+    )
+
+    if not re.fullmatch(r"0?[0-9]{9,14}", phone):
+        return jsonify(
+            success=False,
+            error="Enter a valid phone number."
+        ), 400
+
+    with db_transaction() as conn:
+        conn.execute(
+            "UPDATE users SET phone_number=? WHERE user_id=?",
+            (phone, user["user_id"])
+        )
+
+    return jsonify(
+        success=True,
+        phone=phone,
+        phone_number=phone,
+        message="Phone number saved."
+    )
+
+
+# ============================================================
+# WALLET AND BALANCE REFRESH
+# ============================================================
 
 @app.get("/api/wallet")
 def wallet():
     user, error = require_user()
+
     if error:
         return error
+
     with db_read() as conn:
+
         balance = balance_for(conn, user["user_id"])
+
         transactions = conn.execute(
             """
             SELECT txn_id, amount, txn_type, reference_id, created_at
@@ -663,17 +978,20 @@ def wallet():
             WHERE user_id=?
             ORDER BY created_at DESC LIMIT 50
             """,
-            (user["user_id"],),
+            (user["user_id"],)
         ).fetchall()
+
         provisional_total = conn.execute(
             """
             SELECT COALESCE(SUM(amount), 0) AS total
             FROM provisional_deposits
             WHERE user_id=? AND status='PROVISIONAL'
             """,
-            (user["user_id"],),
+            (user["user_id"],)
         ).fetchone()["total"]
+
     can_play = balance >= MIN_PLAY_BALANCE
+
     return jsonify(
         success=True,
         status="success",
@@ -687,7 +1005,7 @@ def wallet():
         transactions=[dict(row) for row in transactions],
         can_select_cartela=can_play,
         can_play=can_play,
-        required_balance=MIN_PLAY_BALANCE,
+        required_balance=MIN_PLAY_BALANCE
     )
 
 
@@ -695,75 +1013,137 @@ def wallet():
 # TELEBIRR RECEIPT PROCESSING
 # ============================================================
 
-def extract_receipt_details(receipt, supplied_amount=None, supplied_reference=None, allow_generated_ref=False):
+def extract_receipt_details(
+    receipt,
+    supplied_amount=None,
+    supplied_reference=None,
+    allow_generated_ref=False
+):
+    receipt = str(receipt or "")
+
     amount = None
-    reference = re.sub(r"[^A-Za-z0-9\-]", "", str(supplied_reference or "").strip())[:50]
+
+    reference = re.sub(
+        r"[^A-Za-z0-9\-]",
+        "",
+        str(supplied_reference or "").strip()
+    )[:50]
+
     cleaned = re.sub(
-        r"(?i)\b(?:your\s+)?(?:current\s+|available\s+|new\s+)?balance(?:\s+is)?\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?(?:\s*(?:ETB|BIRR|ብር))?",
+        r"(?i)\b(?:your\s+)?(?:current\s+|available\s+|new\s+)?balance"
+        r"(?:\s+is)?\s*[:=\-]?\s*(?:ETB|BIRR|ብር)?\s*"
+        r"[0-9][0-9,]*(?:\.[0-9]{1,2})?"
+        r"(?:\s*(?:ETB|BIRR|ብር))?",
         " ",
-        receipt or "",
+        receipt
     )
+
     if supplied_amount not in (None, ""):
         try:
-            amount = float(str(supplied_amount).replace(",", "").strip())
+            amount = float(
+                str(supplied_amount).replace(",", "").strip()
+            )
         except (TypeError, ValueError):
             return None
+
     if amount is None:
         amount_patterns = [
-            r"(?:received|sent|transferred|paid|credited|amount|total)\s*(?:an?\s+amount\s+of\s+)?(?:ETB|BIRR|ብር)?\s*[:\-]?\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+            r"(?:received|sent|transferred|paid|credited|amount|total)"
+            r"\s*(?:an?\s+amount\s+of\s+)?(?:ETB|BIRR|ብር)?"
+            r"\s*[:\-]?\s*([0-9,]+(?:\.[0-9]{1,2})?)",
+
             r"(?:ETB|BIRR)\s*([0-9,]+(?:\.[0-9]{1,2})?)",
-            r"([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)",
+
+            r"([0-9,]+(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr|ብር)"
         ]
+
         for pattern in amount_patterns:
             match = re.search(pattern, cleaned, re.I)
+
             if match:
                 try:
-                    amount = float(match.group(1).replace(",", ""))
+                    amount = float(
+                        match.group(1).replace(",", "")
+                    )
                     break
                 except ValueError:
                     pass
+
     if not reference:
         url_match = re.search(
-            r"(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)([A-Z0-9\-]{3,50})",
+            r"(?:transactioninfo\.ethiotelecom\.et/receipt/|/receipt/)"
+            r"([A-Z0-9\-]{3,50})",
             receipt,
-            re.I,
+            re.I
         )
+
         if url_match:
             reference = url_match.group(1).strip()
+
     if not reference:
         ref_patterns = [
-            r"(?:transaction\s*(?:id|no\.?|number|reference)?|reference|txn\s*(?:id|no\.?|number)?|receipt\s*(?:id|no\.?|number)?|ref\s*(?:no\.?|number)?)\s*(?:number\s*)?(?:is\s*)?[:#=\-]?\s*([A-Z0-9\-]{3,50})",
-            r"(?:የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)\s*[:#=\-]?\s*([A-Z0-9\-]{3,50})",
+            r"(?:transaction\s*(?:id|no\.?|number|reference)?|"
+            r"reference|txn\s*(?:id|no\.?|number)?|"
+            r"receipt\s*(?:id|no\.?|number)?|"
+            r"ref\s*(?:no\.?|number)?)"
+            r"\s*(?:number\s*)?(?:is\s*)?[:#=\-]?"
+            r"\s*([A-Z0-9\-]{3,50})",
+
+            r"(?:የግብይት\s*(?:ቁጥር|መለያ)|የደረሰኝ\s*ቁጥር)"
+            r"\s*[:#=\-]?\s*([A-Z0-9\-]{3,50})"
         ]
+
         for pattern in ref_patterns:
             match = re.search(pattern, receipt, re.I)
+
             if match:
                 reference = match.group(1).strip()
                 break
+
     if not reference:
-        standalone = re.fullmatch(r"[A-Za-z0-9\-]{5,50}", receipt.strip())
+        standalone = re.fullmatch(
+            r"[A-Za-z0-9\-]{5,50}",
+            receipt.strip()
+        )
+
         if standalone:
             reference = receipt.strip()
+
             if amount is None:
                 amount = CARTELA_STAKE
+
     if not reference and allow_generated_ref and receipt.strip():
-        digest = hashlib.sha256(receipt.strip().encode("utf-8")).hexdigest()[:16].upper()
+        digest = hashlib.sha256(
+            receipt.strip().encode("utf-8")
+        ).hexdigest()[:16].upper()
+
         reference = f"TB-{digest}"
+
     if amount is None or not reference:
         return None
-    if not (MIN_DEPOSIT <= amount <= MAX_DEPOSIT) or not (3 <= len(reference) <= 50):
+
+    if not (MIN_DEPOSIT <= amount <= MAX_DEPOSIT):
         return None
+
+    if not (3 <= len(reference) <= 50):
+        return None
+
     return round(amount, 2), reference
 
 
-def record_provisional_deposit(conn, user_id, amount, reference, receipt, status="PROVISIONAL"):
+def record_provisional_deposit(
+    conn, user_id, amount, reference, receipt, status="PROVISIONAL"
+):
     cur = conn.execute(
         """
-        INSERT INTO provisional_deposits(user_id, amount, payer_reference, receipt_text, status)
+        INSERT INTO provisional_deposits(
+            user_id, amount, payer_reference, receipt_text, status
+        )
         VALUES(?, ?, ?, ?, ?)
         """,
-        (user_id, amount, reference, receipt, status),
+        (user_id, amount, reference, receipt, status)
     )
+
     return cur.lastrowid
 
 
@@ -771,40 +1151,78 @@ def record_provisional_deposit(conn, user_id, amount, reference, receipt, status
 @app.post("/api/deposit/receipt")
 def player_deposit():
     user, error = require_user()
+
     if error:
         return error
+
     data = request.get_json(silent=True) or {}
-    receipt = str(data.get("receipt", data.get("receipt_text", ""))).strip()
+
+    receipt = str(
+        data.get("receipt", data.get("receipt_text", ""))
+    ).strip()
+
     details = extract_receipt_details(
         receipt,
         data.get("amount"),
         data.get("payer_reference", data.get("reference")),
-        allow_generated_ref=True,
+        allow_generated_ref=True
     )
+
     if len(receipt) < 3 or len(receipt) > 5000 or not details:
         return jsonify(
             success=False,
             error="Submit the receipt text, amount and transaction reference.",
-            error_am="የደረሰኙን ጽሑፍ፣ መጠን እና የግብይት ቁጥር ያስገቡ።",
+            error_am="የደረሰኙን ጽሑፍ፣ መጠን እና የግብይት ቁጥር ያስገቡ።"
         ), 400
+
     amount, reference = details
-    phone = normalize_phone(data.get("phone") or data.get("phone_number") or "")
+
+    phone = normalize_phone(
+        data.get("phone") or data.get("phone_number") or ""
+    )
+
     try:
         with db_transaction() as conn:
+
             if phone:
-                conn.execute("UPDATE users SET phone_number=? WHERE user_id=?", (phone, user["user_id"]))
-            status = "CREDITED" if AUTO_CREDIT_RECEIPTS else "PROVISIONAL"
-            deposit_id = record_provisional_deposit(conn, user["user_id"], amount, reference, receipt, status=status)
+                conn.execute(
+                    "UPDATE users SET phone_number=? WHERE user_id=?",
+                    (phone, user["user_id"])
+                )
+
+            status = (
+                "CREDITED"
+                if AUTO_CREDIT_RECEIPTS
+                else "PROVISIONAL"
+            )
+
+            deposit_id = record_provisional_deposit(
+                conn,
+                user["user_id"],
+                amount,
+                reference,
+                receipt,
+                status
+            )
+
             if AUTO_CREDIT_RECEIPTS:
-                add_ledger_entry(conn, user["user_id"], amount, "DEPOSIT_RECEIPT", reference)
-            room = ensure_open_selection_window(conn)
+                add_ledger_entry(
+                    conn,
+                    user["user_id"],
+                    amount,
+                    "DEPOSIT_RECEIPT",
+                    reference
+                )
+
             balance = balance_for(conn, user["user_id"])
+
     except sqlite3.IntegrityError:
         return jsonify(
             success=False,
             error="This transaction reference has already been submitted.",
-            error_am="ይህ የግብይት ቁጥር ከዚህ በፊት ተመዝግቧል።",
+            error_am="ይህ የግብይት ቁጥር ከዚህ በፊት ተመዝግቧል።"
         ), 409
+
     return jsonify(
         success=True,
         status=status,
@@ -814,57 +1232,104 @@ def player_deposit():
         deposit_id=deposit_id,
         balance=balance,
         available_balance=balance,
-        room_id=room["room_id"] if room else None,
         selection_seconds=SELECTION_SECONDS,
         can_play=balance >= MIN_PLAY_BALANCE,
         can_select_cartela=balance >= MIN_PLAY_BALANCE,
         required_balance=MIN_PLAY_BALANCE,
-        deposit_credited=AUTO_CREDIT_RECEIPTS,
+        deposit_credited=AUTO_CREDIT_RECEIPTS
     )
 
 
 @app.post("/api/bot/deposit")
 def bot_deposit():
     supplied = request.headers.get("X-Bot-Secret", "")
-    if not BOT_API_SECRET or not hmac.compare_digest(supplied, BOT_API_SECRET):
-        return jsonify(success=False, error="Unauthorized bot request."), 401
+
+    if not BOT_API_SECRET or not hmac.compare_digest(
+        supplied, BOT_API_SECRET
+    ):
+        return jsonify(
+            success=False,
+            error="Unauthorized bot request."
+        ), 401
+
     data = request.get_json(silent=True) or {}
-    telegram_id = str(data.get("telegram_id") or data.get("user_id") or "").strip()
+
+    telegram_id = str(
+        data.get("telegram_id") or data.get("user_id") or ""
+    ).strip()
+
     if not telegram_id:
-        return jsonify(success=False, error="telegram_id is required."), 400
-    receipt = str(data.get("receipt_text") or data.get("receipt") or "BOT_RECEIPT").strip()
+        return jsonify(
+            success=False,
+            error="telegram_id is required."
+        ), 400
+
+    receipt = str(
+        data.get("receipt_text")
+        or data.get("receipt")
+        or "BOT_RECEIPT"
+    ).strip()
+
     details = extract_receipt_details(
         receipt,
         data.get("amount"),
         data.get("payer_reference") or data.get("reference"),
-        allow_generated_ref=True,
+        allow_generated_ref=True
     )
+
     if not details:
-        return jsonify(success=False, error="Invalid amount or reference."), 400
+        return jsonify(
+            success=False,
+            error="Invalid amount or reference."
+        ), 400
+
     amount, reference = details
-    credit_now = bool(data.get("credit_now", True))
-    phone = normalize_phone(data.get("phone_number") or data.get("phone") or "")
+
+    credit_now = bool(data.get("credit_now", False))
+
+    phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
+
     try:
         with db_transaction() as conn:
+
             user = get_or_create_user(
                 conn,
                 telegram_id,
                 first_name=data.get("first_name", ""),
                 username=data.get("username", ""),
-                phone_number=phone,
+                phone_number=phone
             )
+
             status = "CREDITED" if credit_now else "PROVISIONAL"
-            deposit_id = record_provisional_deposit(conn, user["user_id"], amount, reference, receipt, status=status)
+
+            deposit_id = record_provisional_deposit(
+                conn,
+                user["user_id"],
+                amount,
+                reference,
+                receipt,
+                status
+            )
+
             if credit_now:
-                add_ledger_entry(conn, user["user_id"], amount, "DEPOSIT_BOT", reference)
-            room = ensure_open_selection_window(conn)
+                add_ledger_entry(
+                    conn,
+                    user["user_id"],
+                    amount,
+                    "DEPOSIT_BOT",
+                    reference
+                )
+
             balance = balance_for(conn, user["user_id"])
+
     except sqlite3.IntegrityError:
         return jsonify(
             success=False,
-            error="Duplicate transaction reference.",
-            error_am="ይህ የግብይት ቁጥር ከዚህ በፊት ተመዝግቧል።",
+            error="Duplicate transaction reference."
         ), 409
+
     return jsonify(
         success=True,
         status=status,
@@ -873,168 +1338,315 @@ def bot_deposit():
         amount_credited=amount if credit_now else 0,
         reference=reference,
         balance=balance,
-        room_id=room["room_id"] if room else None,
-        selection_seconds=SELECTION_SECONDS,
-        can_select_cartela=balance >= MIN_PLAY_BALANCE,
+        can_select_cartela=balance >= MIN_PLAY_BALANCE
     )
 
 
 # ============================================================
-# GAME STATE, CARTELA SELECTION, CLAIM, HISTORY & MANAGER
+# GAME STATE
+# BOTH ROUTES ARE SUPPORTED FOR FRONTEND COMPATIBILITY
 # ============================================================
 
-def _current_room(conn):
-    room = conn.execute("SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1").fetchone()
-    if not room:
-        create_next_room(conn)
-        room = conn.execute("SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1").fetchone()
-    return room
-
-
-@app.get("/api/game/state")
-def game_state():
+def build_game_state():
     user = authenticated_user()
     now = int(time.time())
+
     with db_read() as conn:
-        room = _current_room(conn)
+
+        room = conn.execute(
+            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        ).fetchone()
+
+        if not room:
+            return jsonify(
+                success=False,
+                error="No game room is available."
+            ), 503
+
         rid = room["room_id"]
+
         taken_rows = conn.execute(
             """
-            SELECT c.cartela_no, c.user_id, c.numbers_json, u.first_name, u.username
-            FROM cartelas c JOIN users u ON u.user_id = c.user_id
-            WHERE c.room_id=? ORDER BY c.cartela_no
+            SELECT c.cartela_no, c.user_id, c.numbers_json,
+                   u.first_name, u.username
+            FROM cartelas c
+            JOIN users u ON u.user_id=c.user_id
+            WHERE c.room_id=?
+            ORDER BY c.cartela_no
             """,
-            (rid,),
+            (rid,)
         ).fetchall()
-        taken = [int(r["cartela_no"]) for r in taken_rows]
-        taken_set = set(taken)
-        available = [n for n in range(1, MAX_CARTELAS + 1) if n not in taken_set]
-        called = [
-            int(r["number"])
-            for r in conn.execute("SELECT number FROM called_numbers WHERE room_id=? ORDER BY call_id", (rid,)).fetchall()
+
+        taken = [
+            int(row["cartela_no"])
+            for row in taken_rows
         ]
+
+        available = [
+            n for n in range(1, MAX_CARTELAS + 1)
+            if n not in set(taken)
+        ]
+
+        called = [
+            int(row["number"])
+            for row in conn.execute(
+                """
+                SELECT number FROM called_numbers
+                WHERE room_id=? ORDER BY call_id
+                """,
+                (rid,)
+            ).fetchall()
+        ]
+
         own_card = None
         balance = 0.0
+
         if user:
             balance = balance_for(conn, user["user_id"])
+
             own_row = conn.execute(
-                "SELECT cartela_no, numbers_json FROM cartelas WHERE room_id=? AND user_id=?",
-                (rid, user["user_id"]),
+                """
+                SELECT cartela_no, numbers_json
+                FROM cartelas
+                WHERE room_id=? AND user_id=?
+                """,
+                (rid, user["user_id"])
             ).fetchone()
+
             if own_row:
-                own_card = {"cartela_no": int(own_row["cartela_no"]), "numbers": json.loads(own_row["numbers_json"])}
+                own_card = {
+                    "cartela_no": int(own_row["cartela_no"]),
+                    "numbers": json.loads(own_row["numbers_json"])
+                }
 
         winners_rows = conn.execute(
             """
-            SELECT gr.room_id, gr.cartela_no, gr.prize_amount, gr.created_at,
-                   u.first_name AS winner_name, u.phone_number, u.telegram_id
-            FROM game_results gr JOIN users u ON u.user_id = gr.user_id
+            SELECT gr.room_id, gr.cartela_no, gr.prize_amount,
+                   gr.created_at,
+                   u.first_name AS winner_name,
+                   u.phone_number, u.telegram_id
+            FROM game_results gr
+            JOIN users u ON u.user_id=gr.user_id
             ORDER BY gr.result_id DESC LIMIT 20
             """
         ).fetchall()
-        winners = [dict(r) for r in winners_rows]
-        room_winner = next((w for w in winners if int(w["room_id"]) == int(rid)), None)
 
-        end_ts = room["selection_ends_at"] if room["status"] in ("OPEN", "REGISTRATION") else room["preparation_ends_at"]
-        remaining = max(0, int(end_ts) - now) if end_ts else 0
-        players_count = len(taken_rows)
-        derash = round(players_count * CARTELA_STAKE * PRIZE_RATE, 2)
+        winners = [dict(row) for row in winners_rows]
 
-        return jsonify(
-            success=True,
-            room_id=rid,
-            game_id=rid,
-            game_status=room["status"],
-            remaining_seconds=remaining,
-            players_count=players_count,
-            stake=CARTELA_STAKE,
-            derash=derash,
-            taken_cartelas=taken,
-            available_cartelas=available,
-            called_numbers=called,
-            cartela=own_card,
-            winners=winners,
-            balance=balance,
-            can_select_cartela=balance >= MIN_PLAY_BALANCE,
-            room={
-                "room_id": rid,
-                "winner_name": room_winner["winner_name"] if room_winner else None,
-                "winner_cartela": room_winner["cartela_no"] if room_winner else None,
-            },
-            selections=[
-                {
-                    "cartela_no": int(r["cartela_no"]),
-                    "player_name": r["first_name"] or r["username"] or "Player",
-                    "numbers": json.loads(r["numbers_json"]),
-                }
-                for r in taken_rows
-            ],
+        room_winner = next(
+            (
+                winner for winner in winners
+                if int(winner["room_id"]) == int(rid)
+            ),
+            None
         )
 
+        status = room["status"]
+
+        selection_end = row_get(room, "selection_ends_at")
+        preparation_end = row_get(room, "preparation_ends_at")
+
+        if status in ("OPEN", "REGISTRATION"):
+            deadline = int(selection_end or 0)
+        elif status == "PREPARATION":
+            deadline = int(preparation_end or 0)
+        else:
+            deadline = 0
+
+        remaining = max(0, deadline - now) if deadline else 0
+
+        players_count = len(taken_rows)
+        derash = round(
+            players_count * CARTELA_STAKE * PRIZE_RATE,
+            2
+        )
+
+        selections = [
+            {
+                "cartela_no": int(row["cartela_no"]),
+                "player_name": (
+                    row["first_name"]
+                    or row["username"]
+                    or "Player"
+                ),
+                "numbers": json.loads(row["numbers_json"])
+            }
+            for row in taken_rows
+        ]
+
+        result = {
+            "success": True,
+            "status": status,
+            "game_status": status,
+            "room_id": rid,
+            "game_id": rid,
+
+            # Shared countdown information:
+            "server_time": now,
+            "server_time_ms": now * 1000,
+            "selection_ends_at": selection_end,
+            "selection_deadline": selection_end,
+            "preparation_ends_at": preparation_end,
+            "preparation_deadline": preparation_end,
+            "deadline": deadline,
+            "remaining_seconds": remaining,
+            "time_left": remaining,
+
+            "players_count": players_count,
+            "players": players_count,
+            "stake": CARTELA_STAKE,
+            "derash": derash,
+
+            "taken_cartelas": taken,
+            "available_cartelas": available,
+            "called_numbers": called,
+
+            "cartela": own_card,
+            "my_cartela": own_card,
+
+            "winners": winners,
+            "winner": room_winner,
+
+            "balance": balance,
+            "available_balance": balance,
+            "can_select_cartela": balance >= MIN_PLAY_BALANCE,
+
+            "room": {
+                "room_id": rid,
+                "winner_name": (
+                    room_winner["winner_name"]
+                    if room_winner else None
+                ),
+                "winner_cartela": (
+                    room_winner["cartela_no"]
+                    if room_winner else None
+                )
+            },
+
+            "selections": selections
+        }
+
+        return jsonify(result)
+
+
+@app.get("/api/game/state")
+@app.get("/api/game/status")
+def game_state():
+    return build_game_state()
+
+
+# ============================================================
+# CARTELA SELECTION
+# ============================================================
 
 @app.post("/api/cartela/select")
 def select_cartela():
     user, error = require_user()
+
     if error:
         return error
+
     data = request.get_json(silent=True) or {}
-    cartela_no = int(data.get("cartela_number") or data.get("cartela_no") or 0)
+
+    try:
+        cartela_no = int(
+            data.get("cartela_number")
+            or data.get("cartela_no")
+            or 0
+        )
+    except (ValueError, TypeError):
+        return jsonify(
+            success=False,
+            error="Invalid cartela number."
+        ), 400
+
     if not (1 <= cartela_no <= MAX_CARTELAS):
-        return jsonify(success=False, error="Invalid cartela number."), 400
-    phone = normalize_phone(data.get("phone_number") or data.get("phone") or "")
+        return jsonify(
+            success=False,
+            error="Invalid cartela number."
+        ), 400
+
+    phone = normalize_phone(
+        data.get("phone_number") or data.get("phone") or ""
+    )
 
     with db_transaction() as conn:
+
         if phone:
-            conn.execute("UPDATE users SET phone_number=? WHERE user_id=?", (phone, user["user_id"]))
+            conn.execute(
+                "UPDATE users SET phone_number=? WHERE user_id=?",
+                (phone, user["user_id"])
+            )
+
         room = ensure_open_selection_window(conn)
+
         if room["status"] not in ("OPEN", "REGISTRATION"):
             return jsonify(
                 success=False,
-                error="Cartela selection is closed for this round. Wait for next round.",
-                error_am="ለዚህ ዙር ካርቴላ መምረጫ ተዘግቷል።",
+                error="Cartela selection is closed. Wait for the next round."
             ), 409
 
         existing = conn.execute(
-            "SELECT cartela_no, numbers_json FROM cartelas WHERE room_id=? AND user_id=?",
-            (room["room_id"], user["user_id"]),
+            """
+            SELECT cartela_no, numbers_json
+            FROM cartelas
+            WHERE room_id=? AND user_id=?
+            """,
+            (room["room_id"], user["user_id"])
         ).fetchone()
+
         if existing:
             return jsonify(
                 success=True,
                 room_id=room["room_id"],
                 balance=balance_for(conn, user["user_id"]),
-                cartela={"cartela_no": int(existing["cartela_no"]), "numbers": json.loads(existing["numbers_json"])},
+                cartela={
+                    "cartela_no": int(existing["cartela_no"]),
+                    "numbers": json.loads(existing["numbers_json"])
+                }
             )
 
         balance = balance_for(conn, user["user_id"])
+
         if balance < CARTELA_STAKE:
             return jsonify(
                 success=False,
                 error="Insufficient wallet balance. Deposit at least 10 ETB.",
-                error_am="በቂ ሂሳብ የለዎትም። ቢያንስ 10 ብር ያስገቡ።",
+                error_am="በቂ ሂሳብ የለዎትም። ቢያንስ 10 ብር ያስገቡ።"
             ), 400
 
-        matrix = generate_cartela(room["room_id"], cartela_no)
+        matrix = generate_cartela(
+            room["room_id"], cartela_no
+        )
+
         try:
             conn.execute(
                 """
-                INSERT INTO cartelas(room_id, cartela_no, user_id, numbers_json)
+                INSERT INTO cartelas(
+                    room_id, cartela_no, user_id, numbers_json
+                )
                 VALUES(?, ?, ?, ?)
                 """,
-                (room["room_id"], cartela_no, user["user_id"], json.dumps(matrix)),
+                (
+                    room["room_id"],
+                    cartela_no,
+                    user["user_id"],
+                    json.dumps(matrix)
+                )
             )
+
             add_ledger_entry(
                 conn,
                 user["user_id"],
                 -CARTELA_STAKE,
                 "STAKE",
-                f"R{room['room_id']}_C{cartela_no}_U{user['user_id']}",
+                f"R{room['room_id']}_C{cartela_no}_U{user['user_id']}"
             )
+
         except sqlite3.IntegrityError:
             return jsonify(
                 success=False,
-                error="Cartela already taken.",
-                error_am="ይህ ካርቴላ ተይዟል።",
+                error="Cartela already taken."
             ), 409
 
         new_balance = balance_for(conn, user["user_id"])
@@ -1043,73 +1655,140 @@ def select_cartela():
         success=True,
         room_id=room["room_id"],
         balance=new_balance,
-        cartela={"cartela_no": cartela_no, "numbers": matrix},
+        available_balance=new_balance,
+        cartela={
+            "cartela_no": cartela_no,
+            "numbers": matrix
+        }
     )
 
+
+# ============================================================
+# BINGO CLAIM
+# ============================================================
 
 @app.post("/api/game/claim")
 def claim_bingo():
     user, error = require_user()
+
     if error:
         return error
-    data = request.get_json(silent=True) or {}
-    phone = normalize_phone(data.get("phone_number") or data.get("phone") or "")
 
     with db_transaction() as conn:
-        if phone:
-            conn.execute("UPDATE users SET phone_number=? WHERE user_id=?", (phone, user["user_id"]))
-        room = _current_room(conn)
+
+        room = conn.execute(
+            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        ).fetchone()
+
+        if not room or room["status"] != "PLAYING":
+            return jsonify(
+                success=False,
+                error="Game is not currently running."
+            ), 400
+
         rid = room["room_id"]
-        if room["status"] not in ("PLAYING", "RUNNING"):
-            return jsonify(success=False, error="Game is not currently running."), 400
 
         card_row = conn.execute(
-            "SELECT cartela_no, numbers_json FROM cartelas WHERE room_id=? AND user_id=?",
-            (rid, user["user_id"]),
+            """
+            SELECT cartela_no, numbers_json
+            FROM cartelas
+            WHERE room_id=? AND user_id=?
+            """,
+            (rid, user["user_id"])
         ).fetchone()
+
         if not card_row:
-            return jsonify(success=False, error="You do not have an active cartela in this room."), 400
+            return jsonify(
+                success=False,
+                error="You do not have an active cartela."
+            ), 400
 
         called = [
-            int(r["number"])
-            for r in conn.execute("SELECT number FROM called_numbers WHERE room_id=?", (rid,)).fetchall()
+            int(row["number"])
+            for row in conn.execute(
+                """
+                SELECT number FROM called_numbers
+                WHERE room_id=?
+                """,
+                (rid,)
+            ).fetchall()
         ]
+
         matrix = json.loads(card_row["numbers_json"])
         patterns = winning_patterns(matrix, called)
+
         if not patterns:
             return jsonify(
                 success=False,
                 error="No winning line verified yet.",
-                error_am="ገና አሸናፊ መስመር አልተሞላም።",
+                error_am="ገና አሸናፊ መስመር አልተሞላም።"
             ), 400
 
         players_count = conn.execute(
-            "SELECT COUNT(*) AS n FROM cartelas WHERE room_id=?",
-            (rid,),
+            """
+            SELECT COUNT(*) AS n
+            FROM cartelas WHERE room_id=?
+            """,
+            (rid,)
         ).fetchone()["n"]
-        prize = round(players_count * CARTELA_STAKE * PRIZE_RATE, 2)
+
+        prize = round(
+            players_count * CARTELA_STAKE * PRIZE_RATE,
+            2
+        )
+
         cartela_no = int(card_row["cartela_no"])
 
         try:
             conn.execute(
                 """
-                INSERT INTO game_results(room_id, user_id, cartela_no, winning_pattern, prize_amount)
+                INSERT INTO game_results(
+                    room_id, user_id, cartela_no,
+                    winning_pattern, prize_amount
+                )
                 VALUES(?, ?, ?, ?, ?)
                 """,
-                (rid, user["user_id"], cartela_no, patterns[0], prize),
+                (
+                    rid,
+                    user["user_id"],
+                    cartela_no,
+                    patterns[0],
+                    prize
+                )
             )
+
             conn.execute(
                 """
                 UPDATE game_rooms
-                SET status='COMPLETED', winner_user_id=?, winner_cartela=?, prize_amount=?, completed_at=CURRENT_TIMESTAMP
+                SET status='COMPLETED',
+                    winner_user_id=?,
+                    winner_cartela=?,
+                    prize_amount=?,
+                    completed_at=CURRENT_TIMESTAMP
                 WHERE room_id=?
                 """,
-                (user["user_id"], cartela_no, prize, rid),
+                (
+                    user["user_id"],
+                    cartela_no,
+                    prize,
+                    rid
+                )
             )
+
             if prize > 0:
-                add_ledger_entry(conn, user["user_id"], prize, "PRIZE", f"R{rid}_U{user['user_id']}")
+                add_ledger_entry(
+                    conn,
+                    user["user_id"],
+                    prize,
+                    "PRIZE",
+                    f"R{rid}_U{user['user_id']}"
+                )
+
         except sqlite3.IntegrityError:
-            return jsonify(success=False, error="A winner has already been recorded for this round."), 409
+            return jsonify(
+                success=False,
+                error="A winner has already been recorded for this round."
+            ), 409
 
         new_balance = balance_for(conn, user["user_id"])
 
@@ -1120,82 +1799,279 @@ def claim_bingo():
         pattern=patterns[0],
         prize=prize,
         balance=new_balance,
+        available_balance=new_balance
     )
 
+
+# ============================================================
+# GAME HISTORY
+# ============================================================
 
 @app.get("/api/game/history")
 def game_history():
     with db_read() as conn:
         rows = conn.execute(
             """
-            SELECT gr.room_id, gr.cartela_no, gr.prize_amount, gr.created_at,
-                   u.first_name AS winner_name, u.phone_number, u.telegram_id
-            FROM game_results gr JOIN users u ON u.user_id = gr.user_id
+            SELECT gr.room_id, gr.cartela_no, gr.prize_amount,
+                   gr.created_at,
+                   u.first_name AS winner_name,
+                   u.phone_number, u.telegram_id
+            FROM game_results gr
+            JOIN users u ON u.user_id=gr.user_id
             ORDER BY gr.result_id DESC LIMIT 50
             """
         ).fetchall()
-    return jsonify(success=True, winners=[dict(r) for r in rows])
 
+    winners = [dict(row) for row in rows]
+
+    return jsonify(
+        success=True,
+        winners=winners,
+        history=winners
+    )
+
+
+# ============================================================
+# MANAGER OVERVIEW
+# ============================================================
 
 @app.get("/api/manager/overview")
 def manager_overview():
     err = require_admin()
+
     if err:
         return err
+
     with db_read() as conn:
-        room = _current_room(conn)
+
+        room = conn.execute(
+            "SELECT * FROM game_rooms ORDER BY room_id DESC LIMIT 1"
+        ).fetchone()
+
         players_rows = conn.execute(
             """
-            SELECT u.user_id, u.telegram_id, u.first_name, u.username, u.phone_number,
+            SELECT u.user_id, u.telegram_id, u.first_name,
+                   u.username, u.phone_number,
                    COALESCE(SUM(l.amount), 0) AS balance
             FROM users u
-            LEFT JOIN ledger_transactions l ON l.user_id = u.user_id
+            LEFT JOIN ledger_transactions l
+                ON l.user_id=u.user_id
             GROUP BY u.user_id
-            ORDER BY u.user_id DESC LIMIT 200
+            ORDER BY u.user_id DESC LIMIT 500
             """
         ).fetchall()
+
         winners_rows = conn.execute(
             """
-            SELECT gr.room_id, gr.cartela_no, gr.prize_amount AS prize, gr.created_at,
-                   u.first_name AS winner_name, u.phone_number, u.telegram_id
-            FROM game_results gr JOIN users u ON u.user_id = gr.user_id
+            SELECT gr.room_id, gr.cartela_no,
+                   gr.prize_amount AS prize,
+                   gr.created_at,
+                   u.first_name AS winner_name,
+                   u.phone_number,
+                   u.telegram_id
+            FROM game_results gr
+            JOIN users u ON u.user_id=gr.user_id
             ORDER BY gr.result_id DESC LIMIT 100
             """
         ).fetchall()
+
         dep_stats = conn.execute(
             """
-            SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total
-            FROM provisional_deposits WHERE status IN ('CREDITED', 'APPROVED')
+            SELECT COUNT(*) AS cnt,
+                   COALESCE(SUM(amount), 0) AS total
+            FROM provisional_deposits
+            WHERE status IN ('CREDITED', 'APPROVED')
             """
         ).fetchone()
-        total_bal = sum(float(r["balance"] or 0) for r in players_rows)
+
+        total_bal = sum(
+            float(row["balance"] or 0)
+            for row in players_rows
+        )
 
     players_list = [
         {
-            "user_id": r["user_id"],
-            "telegram_id": r["telegram_id"],
-            "first_name": r["first_name"],
-            "username": r["username"],
-            "phone": r["phone_number"],
-            "phone_number": r["phone_number"],
-            "balance": round(float(r["balance"] or 0), 2),
+            "user_id": row["user_id"],
+            "telegram_id": row["telegram_id"],
+            "first_name": row["first_name"],
+            "username": row["username"],
+            "phone": row["phone_number"],
+            "phone_number": row["phone_number"],
+            "balance": round(float(row["balance"] or 0), 2)
         }
-        for r in players_rows
+        for row in players_rows
     ]
+
+    winners_list = [
+        dict(row) for row in winners_rows
+    ]
+
     return jsonify(
         success=True,
-        current_room=room["room_id"],
-        game_status=room["status"],
+
+        current_room=room["room_id"] if room else None,
+        game_status=room["status"] if room else "WAITING",
+
         players=len(players_list),
         players_list=players_list,
+        players_data=players_list,
+        users=players_list,
+
         deposit_count=int(dep_stats["cnt"] or 0),
         total_deposits=round(float(dep_stats["total"] or 0), 2),
         total_balance=round(total_bal, 2),
-        winners_count=len(winners_rows),
-        winners_list=[dict(r) for r in winners_rows],
+
+        winners_count=len(winners_list),
+        winners_list=winners_list,
+        winners_data=winners_list,
+        winners=winners_list
     )
 
 
+# ============================================================
+# MANAGER DEPOSIT REVIEW
+# ============================================================
+
+@app.get("/api/manager/deposits")
+def manager_deposits():
+    err = require_admin()
+
+    if err:
+        return err
+
+    with db_read() as conn:
+        rows = conn.execute(
+            """
+            SELECT d.deposit_id, d.user_id, d.amount,
+                   d.payer_reference, d.receipt_text,
+                   d.status, d.admin_note, d.created_at,
+                   u.telegram_id, u.first_name, u.phone_number
+            FROM provisional_deposits d
+            JOIN users u ON u.user_id=d.user_id
+            ORDER BY d.deposit_id DESC LIMIT 200
+            """
+        ).fetchall()
+
+    return jsonify(
+        success=True,
+        deposits=[dict(row) for row in rows]
+    )
+
+
+@app.post("/api/manager/deposit/<int:deposit_id>/approve")
+def manager_approve_deposit(deposit_id):
+    err = require_admin()
+
+    if err:
+        return err
+
+    with db_transaction() as conn:
+
+        deposit = conn.execute(
+            """
+            SELECT * FROM provisional_deposits
+            WHERE deposit_id=?
+            """,
+            (deposit_id,)
+        ).fetchone()
+
+        if not deposit:
+            return jsonify(
+                success=False,
+                error="Deposit not found."
+            ), 404
+
+        if deposit["status"] != "PROVISIONAL":
+            return jsonify(
+                success=False,
+                error="This deposit has already been reviewed."
+            ), 409
+
+        add_ledger_entry(
+            conn,
+            deposit["user_id"],
+            deposit["amount"],
+            "DEPOSIT_APPROVED",
+            deposit["payer_reference"]
+        )
+
+        conn.execute(
+            """
+            UPDATE provisional_deposits
+            SET status='APPROVED',
+                reviewed_at=CURRENT_TIMESTAMP
+            WHERE deposit_id=?
+            """,
+            (deposit_id,)
+        )
+
+        balance = balance_for(conn, deposit["user_id"])
+
+    return jsonify(
+        success=True,
+        status="APPROVED",
+        balance=balance
+    )
+
+
+@app.post("/api/manager/deposit/<int:deposit_id>/reject")
+def manager_reject_deposit(deposit_id):
+    err = require_admin()
+
+    if err:
+        return err
+
+    data = request.get_json(silent=True) or {}
+    note = str(data.get("note") or "Rejected by manager")[:500]
+
+    with db_transaction() as conn:
+
+        deposit = conn.execute(
+            """
+            SELECT * FROM provisional_deposits
+            WHERE deposit_id=?
+            """,
+            (deposit_id,)
+        ).fetchone()
+
+        if not deposit:
+            return jsonify(
+                success=False,
+                error="Deposit not found."
+            ), 404
+
+        if deposit["status"] != "PROVISIONAL":
+            return jsonify(
+                success=False,
+                error="This deposit has already been reviewed."
+            ), 409
+
+        conn.execute(
+            """
+            UPDATE provisional_deposits
+            SET status='REJECTED',
+                admin_note=?,
+                reviewed_at=CURRENT_TIMESTAMP
+            WHERE deposit_id=?
+            """,
+            (note, deposit_id)
+        )
+
+    return jsonify(
+        success=True,
+        status="REJECTED"
+    )
+
+
+# ============================================================
+# START SERVER
+# ============================================================
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
-    app.run(host="0.0.0.0", port=port)
+
+    app.run(
+        host="0.0.0.0",
+        port=port,
+        threaded=True
+    )
