@@ -295,7 +295,7 @@ var MIN_STAKE=10;
 var DERASH_RATE=.5;
 var WINNER_DISPLAY_MS=5000;
 var SELECTION_WINDOW_MS=30000;
-var MAX_RECEIPT_AGE_MS=120000; // 2 minutes freshness window
+var MAX_RECEIPT_AGE_MS=120000;
 var CLOCK_SKEW_TOLERANCE_MS=15000;
 var PHONE_STORAGE_KEY='guder_bingo_phones_v1';
 
@@ -389,7 +389,7 @@ function money(n){return (Number(n)||0).toFixed(2);}
 function compactNum(n){var v=Number(n);return Number.isFinite(v)?(Number.isInteger(v)?String(v):v.toFixed(2)):'0';}
 function safe(v){
 return String(v==null?'':v).replace(/[&<>"']/g,function(c){
-return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+return {'&':'&','<':'<','>':'>','"':'"',"'":'''}[c];
 });
 }
 function notify(msg){showBanner(msg,false);if(tg&&tg.showAlert){try{tg.showAlert(msg);}catch(e){}}}
@@ -399,7 +399,6 @@ b.classList.toggle('active-tab',b.getAttribute('data-page')===name);
 });
 }
 
-/* Receipt freshness parser (1-2 minutes during active session) */
 function parseTelebirrReceiptTimestamp(text){
 var s=String(text||'');
 var mIso=s.match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
@@ -754,9 +753,10 @@ if($('calledBoard'))$('calledBoard').innerHTML=html;
 }
 function renderCartelas(room){
 var box=$('cartelas');if(!box)return;
-var taken=new Set((room.taken_cartelas||[]).map(Number));
+var r=room||{};
+var taken=new Set((r.taken_cartelas||[]).map(Number));
 var mine=getActiveCard()?Number(getActiveCard().cartela_no):Number(selectedCartelaNo||0);
-var phase=room.phase||'open';
+var phase=r.phase||'open';
 var key=phase+':'+mine+':'+Array.from(taken).join(',');
 if(key===lastSelectionKey&&box.childElementCount===800)return;
 lastSelectionKey=key;
@@ -880,6 +880,17 @@ clearInterval(winnerCountdownTimer);winnerCountdownTimer=null;winnerHideTimer=nu
 },WINNER_DISPLAY_MS);
 }
 }
+function syncSelectionClock(room){
+if(!$('selectionClock'))return;
+var localRem=Math.ceil((Math.max(selectionDeadline,receiptUnlockUntil)-Date.now())/1000);
+if(localRem>0){$('selectionClock').textContent=localRem+'s';return;}
+var serverRem=room&&(room.selection_time_left!=null?room.selection_time_left:(room.phase==='open'?room.time_left:null));
+if(serverRem!=null&&Number.isFinite(Number(serverRem))){
+$('selectionClock').textContent=Math.max(0,Math.ceil(Number(serverRem)))+'s';
+}else{
+$('selectionClock').textContent='30s';
+}
+}
 async function refreshGame(){
 if(gameRefreshBusy)return;
 gameRefreshBusy=true;
@@ -891,15 +902,20 @@ var rid=room.id!=null?String(room.id):'default';
 if(lastObservedRoomId!==rid){
 lastObservedRoomId=rid;
 sessionStartedAt=Date.now();
+selectedCartelaNo=0;
+optimisticCartela=null;
+document.body.classList.remove('cartela-locked');
 }
 var phase=room.phase||'open';
 document.body.classList.remove('phase-open','phase-running','phase-finished');
 document.body.classList.add('phase-'+phase);
 if(d.cartela&&d.cartela.cartela_no){optimisticCartela=null;selectedCartelaNo=Number(d.cartela.cartela_no);}
+if(phase==='open'&&!getActiveCard()&&!selectedCartelaNo){document.body.classList.remove('cartela-locked');}
 if($('phase'))$('phase').textContent=phase.toUpperCase();
 if($('timeLeft'))$('timeLeft').textContent=(room.time_left!=null?room.time_left:'--')+'s';
 if($('roomId'))$('roomId').textContent=room.id||'--';
 if($('gameStatus'))$('gameStatus').textContent=room.status_text||(phase==='open'?'Pick your cartela! | ካርቴላ ይምረጡ!':'Game in progress | ጨዋታ በሂደት ላይ');
+syncSelectionClock(room);
 var called=room.called_numbers||[];
 renderBoardStats(room,called);
 renderCalledBoard(called);
@@ -911,7 +927,12 @@ if($('lastCall'))$('lastCall').textContent=last?(letterForNumber(last).toUpperCa
 processNewCalls(room.id,called);
 handleWinnerScreen(room);
 renderBalance();
-}catch(e){}finally{gameRefreshBusy=false;}
+}catch(e){
+document.body.classList.remove('phase-running','phase-finished');
+document.body.classList.add('phase-open');
+renderCartelas(game&&game.room||{phase:'open'});
+syncSelectionClock(game&&game.room||{});
+}finally{gameRefreshBusy=false;}
 }
 async function claimBingo(){
 try{
@@ -1015,6 +1036,9 @@ if($('managerData'))$('managerData').classList.add('hidden');
 if($('managerLogin'))$('managerLogin').classList.remove('hidden');
 });
 
+document.body.classList.add('phase-open');
+renderCartelas({phase:'open'});
+syncSelectionClock({phase:'open',time_left:30});
 showPage('play');
 pollTimer=setInterval(function(){refreshGame();refreshWallet();},2500);
 });
