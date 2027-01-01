@@ -289,7 +289,7 @@ var winnerHideTimer=null,winnerCountdownTimer=null,lastWinnerRoom=null;
 var pendingWinnerSound=null,dismissedWinnerRoom=null;
 var cartelaSubmitting=false,receiptSubmitting=false,walletRefreshBusy=false,gameRefreshBusy=false;
 var selectionTickTimer=null,serverDeadlineMs=0,receiptUnlockUntil=0,serverRemainingSec=30;
-var selectedCartelaNo=0,optimisticCartela=null,pollTimer=null;
+var selectedCartelaNo=0,optimisticCartela=null,pollTimer=null,lastRoomSeen=null;
 
 function normalizePinValue(v){return String(v==null?'':v).trim();}
 function normalizePhoneValue(v){
@@ -325,7 +325,12 @@ async function api(path,opts){
 var options=opts||{};
 var r=await fetch(API+path,Object.assign({},options,{headers:headers(options.headers||{})}));
 var raw=await r.text();
-if(/^\s*</.test(raw))throw new Error('Server returned HTML instead of JSON.');
+if(/^\s*</.test(raw)){
+var err=new Error('Server returned HTML instead of JSON (HTTP '+r.status+' on '+path+').');
+err.isHtml=true;
+err.status=r.status;
+throw err;
+}
 var d={};try{d=raw?JSON.parse(raw):{};}catch(e){throw new Error('Server error (HTTP '+r.status+')');}
 if(!r.ok||d.success===false)throw new Error(d.error_am||d.error||d.message||('HTTP '+r.status));
 return d;
@@ -654,7 +659,9 @@ $('playerPhone').value=d.phone;
 savePhoneToRegistry(getActiveUid(),d.phone,getActivePlayerName());
 }
 updateLowBalanceDisplay();
-}catch(e){}
+}catch(e){
+if(!e||!e.isHtml)showBanner((e&&e.message)||'Wallet refresh failed.',true);
+}
 finally{walletRefreshBusy=false;}
 }
 async function refreshGame(){
@@ -670,6 +677,13 @@ if($('selectionBalance'))$('selectionBalance').textContent=money(walletBalance)+
 updateLowBalanceDisplay();
 }
 var room=d.room||{};
+var rid=room.room_id!=null?String(room.room_id):null;
+if(rid&&lastRoomSeen!==rid){
+lastRoomSeen=rid;
+selectedCartelaNo=0;
+optimisticCartela=null;
+document.body.classList.remove('cartela-locked');
+}
 var status=room.status||'OPEN';
 var isOpen=(status==='OPEN'||status==='REGISTRATION');
 document.body.classList.toggle('phase-open',isOpen);
@@ -691,7 +705,9 @@ renderMyCard(d.cartela||optimisticCartela,d.called_numbers||[]);
 renderRecentWinners(d.recent_winners||[]);
 processNewCalls(room.room_id,d.called_numbers||[]);
 if(d.winner)showWinnerModal(d.winner);
-}catch(e){}
+}catch(e){
+if(!e||!e.isHtml)showBanner((e&&e.message)||'Game sync failed.',true);
+}
 finally{gameRefreshBusy=false;}
 }
 async function refreshHistory(){
