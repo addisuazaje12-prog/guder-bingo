@@ -65,6 +65,17 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("guder-bingo")
 
 
+@app.errorhandler(Exception)
+def handle_api_exception(exc):
+    if request.path.startswith("/api/"):
+        code = getattr(exc, "code", 500)
+        if not isinstance(code, int) or code < 400 or code > 599:
+            code = 500
+        log.exception("API error on %s", request.path)
+        return jsonify(success=False, status="error", error=str(exc) or "Server error"), code
+    raise exc
+
+
 # ============================================================
 # DATABASE
 # ============================================================
