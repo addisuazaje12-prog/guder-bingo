@@ -8,6 +8,7 @@ import sqlite3
 import logging
 import threading
 import random
+from datetime import datetime, timezone, timedelta
 from urllib.parse import parse_qsl
 from contextlib import contextmanager
 
@@ -31,6 +32,13 @@ APP_ENV = os.environ.get("APP_ENV", "production").strip().lower()
 PAYMENT_PHONE = os.environ.get("TELEBIRR_NUMBER", "0913706670").strip()
 AUTO_CREDIT_RECEIPTS = os.environ.get(
     "AUTO_CREDIT_RECEIPTS", "true"
+).strip().lower() in ("1", "true", "yes", "on")
+
+EAT_TZ = timezone(timedelta(hours=3))
+RECEIPT_MAX_AGE_SECONDS = int(os.environ.get("RECEIPT_MAX_AGE_SECONDS", "120"))
+RECEIPT_FUTURE_SKEW_SECONDS = int(os.environ.get("RECEIPT_FUTURE_SKEW_SECONDS", "30"))
+REQUIRE_ACTIVE_PLAY_RECEIPT = os.environ.get(
+    "REQUIRE_ACTIVE_PLAY_RECEIPT", "false"
 ).strip().lower() in ("1", "true", "yes", "on")
 
 MIN_DEPOSIT = float(os.environ.get("MIN_DEPOSIT_ETB", "1"))
@@ -719,6 +727,7 @@ def config():
         preparation_seconds=PREPARATION_SECONDS,
         winner_seconds=WINNER_SECONDS,
         number_call_interval=NUMBER_CALL_INTERVAL,
+        receipt_max_age_seconds=RECEIPT_MAX_AGE_SECONDS,
         deposit_verification="AUTO_CREDIT_ON_RECEIPT" if AUTO_CREDIT_RECEIPTS else "PROVISIONAL_UNTIL_MANAGER_REVIEW",
         deposit_credit="IMMEDIATE" if AUTO_CREDIT_RECEIPTS else "ON_APPROVAL",
         chapa_enabled=False,
@@ -794,8 +803,75 @@ def wallet():
 
 
 # ============================================================
-# DEPOSIT RECEIPT SUBMISSION
+# DEPOSIT RECEIPT SUBMISSION & FRESHNESS CHECK
 # ============================================================
+
+RECEIPT_TIME_PATTERNS = [
+    (
+        r"\b(20\d{2}-\d{2}-\d{2}[T\s]\d{2}:\d{2}(?::\d{2})?)(?:Z|[+-]\d{2}:?\d{2})?\b",
+        ["%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M"],
+    ),
+    (
+        r"\b(\d{2}/\d{2}/20\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b",
+        ["%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M"],
+    ),
+    (
+        r"\b(\d{2}-\d{2}-20\d{2}\s+\d{2}:\d{2}(?::\d{2})?)\b",
+        ["%d-%m-%Y %H:%M:%S", "%d-%m-%Y %H:%M"],
+    ),
+]
+
+
+def extract_receipt_timestamp(receipt_text):
+    text = str(receipt_text or "")
+    for regex, formats in RECEIPT_TIME_PATTERNS:
+        match = re.search(regex, text)
+        if not match:
+            continue
+        raw_ts = match.group(1).replace("T", " ").strip()
+        for fmt in formats:
+            try:
+                dt = datetime.strptime(raw_ts, fmt)
+                return dt.replace(tzinfo=EAT_TZ)
+            except ValueError:
+                continue
+    return None
+
+
+def validate_receipt_freshness(receipt_text, supplied_ts=None):
+    receipt_dt = None
+    if supplied_ts not in (None, ""):
+        try:
+            epoch = float(supplied_ts)
+            receipt_dt = datetime.fromtimestamp(epoch, tz=timezone.utc)
+        except (TypeError, ValueError):
+            receipt_dt = extract_receipt_timestamp(str(supplied_ts))
+    if receipt_dt is None:
+        receipt_dt = extract_receipt_timestamp(receipt_text)
+    if receipt_dt is None:
+        return (
+            False,
+            "Receipt must include a valid payment date and time (within 1-2 minutes).",
+            "ደረሰኙ ትክክለኛ የክፍያ ቀን እና ሰዓት (በ1-2 ደቂቃ ውስጥ) መያዝ አለበት።",
+        )
+
+    now_dt = datetime.now(timezone.utc)
+    age_seconds = (now_dt - receipt_dt.astimezone(timezone.utc)).total_seconds()
+    if age_seconds < -RECEIPT_FUTURE_SKEW_SECONDS:
+        return (
+            False,
+            "Receipt timestamp is in the future.",
+            "የደረሰኙ ሰዓት ከአሁኑ በላይ ነው።",
+        )
+    if age_seconds > RECEIPT_MAX_AGE_SECONDS:
+        minutes = max(1, RECEIPT_MAX_AGE_SECONDS // 60)
+        return (
+            False,
+            f"Expired receipt. Only transfers within the last {minutes} minutes are accepted during play.",
+            "ጊዜው ያለፈ ደረሰኝ ነው። በጨዋታ ወቅት የቅርብ 1-2 ደቂቃ ክፍያ ብቻ ይቀበላል።",
+        )
+    return True, "", ""
+
 
 def extract_payer_phone(receipt):
     text = str(receipt or "")
@@ -926,12 +1002,26 @@ def player_deposit():
             error_am="የደረሰኙን ጽሑፍ፣ መጠን እና የግብይት ቁጥር ያስገቡ።",
         ), 400
 
+    fresh_ok, fresh_err, fresh_err_am = validate_receipt_freshness(
+        receipt, data.get("paid_at") or data.get("timestamp")
+    )
+    if not fresh_ok:
+        return jsonify(success=False, error=fresh_err, error_am=fresh_err_am), 400
+
     amount, reference, payer_phone = details
     phone = normalize_phone(data.get("phone") or data.get("phone_number") or payer_phone)
     status = "CREDITED" if AUTO_CREDIT_RECEIPTS else "PROVISIONAL"
 
     try:
         with db_transaction() as conn:
+            if REQUIRE_ACTIVE_PLAY_RECEIPT:
+                room_check = _current_room(conn)
+                if room_check["status"] not in ("OPEN", "REGISTRATION", "PREPARATION", "PLAYING"):
+                    return jsonify(
+                        success=False,
+                        error="Receipts are only accepted during an active game round.",
+                        error_am="ደረሰኝ የሚቀበለው በንቁ የጨዋታ ዙር ውስጥ ብቻ ነው።",
+                    ), 409
             if phone:
                 conn.execute("UPDATE users SET phone_number=? WHERE user_id=?", (phone, user["user_id"]))
             deposit_id = record_provisional_deposit(
@@ -990,6 +1080,12 @@ def bot_deposit():
     )
     if not details:
         return jsonify(success=False, error="Could not identify payment amount and transaction reference."), 400
+
+    fresh_ok, fresh_err, fresh_err_am = validate_receipt_freshness(
+        receipt, data.get("paid_at") or data.get("timestamp")
+    )
+    if not fresh_ok:
+        return jsonify(success=False, error=fresh_err, error_am=fresh_err_am), 400
 
     amount, reference, payer_phone = details
     credit_now = bool(data.get("credit_now", True))
