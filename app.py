@@ -1204,14 +1204,23 @@ def claim_bingo():
         new_bal = balance_for(conn, user["user_id"])
         updated_room = conn.execute("SELECT * FROM game_rooms WHERE room_id=?", (rid,)).fetchone()
         payload = _room_payload(conn, updated_room, user_id=user["user_id"])
+        winner_info = payload.get("winner")
 
     return jsonify(
         success=True,
-        winner=True,
+        winner_declared=True,
+        winner=winner_info,
         patterns=patterns,
         prize_amount=prize,
         balance=new_bal,
-        **payload,
+        room=payload["room"],
+        time_remaining=payload["time_remaining"],
+        called_numbers=payload["called_numbers"],
+        last_number=payload["last_number"],
+        taken_cartelas=payload["taken_cartelas"],
+        cartela=payload["cartela"],
+        recent_winners=payload["recent_winners"],
+        stats=payload["stats"],
     )
 
 
